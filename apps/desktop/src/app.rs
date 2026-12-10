@@ -77,6 +77,10 @@ impl StreamForgeApp {
 
         engine.initialize()?;
 
+        let mut layout = LayoutState::default();
+
+        layout.normalize();
+
         Ok(Self {
             engine,
 
@@ -94,7 +98,7 @@ impl StreamForgeApp {
 
             studio: StudioState::default(),
 
-            layout: LayoutState::default(),
+            layout,
         })
     }
 

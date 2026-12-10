@@ -32,17 +32,18 @@ impl StudioPanel {
 
         ui.separator();
 
-        layout.normalize();
-
         let available = ui.available_size();
 
         let minimum = StudioGeometry::minimum_size(layout, state.show_chat);
 
         let workspace_size = egui::vec2(available.x.max(minimum.x), available.y.max(minimum.y));
 
+        ui.style_mut().spacing.scroll = egui::style::ScrollStyle::floating();
+
         ScrollArea::both()
             .id_salt("studio_workspace")
             .auto_shrink([false, false])
+            .animated(false)
             .show(ui, |ui| {
                 let (workspace, _) = ui.allocate_exact_size(workspace_size, Sense::hover());
 
@@ -170,8 +171,6 @@ impl StudioPanel {
         if response.double_clicked {
             layout.set_preview_ratio(0.56);
 
-            ui.ctx().request_repaint();
-
             return;
         }
 
@@ -182,8 +181,6 @@ impl StudioPanel {
                 .clamp(MIN_PREVIEW_HEIGHT, usable_height - MIN_BOTTOM_HEIGHT);
 
             layout.set_preview_ratio(new_height / usable_height);
-
-            ui.ctx().request_repaint();
         }
     }
 
@@ -213,8 +210,6 @@ impl StudioPanel {
         if response.double_clicked {
             layout.set_chat_ratio(0.25);
 
-            ui.ctx().request_repaint();
-
             return;
         }
 
@@ -225,8 +220,6 @@ impl StudioPanel {
                 .clamp(MIN_CHAT_WIDTH, usable_width - MIN_PREVIEW_WIDTH);
 
             layout.set_chat_ratio(new_width / usable_width);
-
-            ui.ctx().request_repaint();
         }
     }
 
@@ -267,8 +260,6 @@ impl StudioPanel {
 
                 layout.panel_weights[right_index] = total_weight * (1.0 - ratio);
 
-                ui.ctx().request_repaint();
-
                 continue;
             }
 
@@ -307,8 +298,6 @@ impl StudioPanel {
                 new_left_width - left_min,
                 new_right_width - right_min,
             );
-
-            ui.ctx().request_repaint();
         }
     }
 }
