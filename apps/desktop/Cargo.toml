@@ -1,0 +1,17 @@
+[package]
+name = "streamforge-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "streamforge"
+path = "src/main.rs"
+
+[dependencies]
+streamforge-core.workspace = true
+streamforge-engine.workspace = true
+
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

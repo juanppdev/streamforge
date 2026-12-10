@@ -1,0 +1,9 @@
+﻿[package]
+name = "streamforge-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+streamforge-core.workspace = true
+tracing.workspace = true

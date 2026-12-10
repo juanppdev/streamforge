@@ -1,0 +1,40 @@
+# Rust build artifacts
+/target/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Local configurations
+/config/local/
+/data/
+/logs/
+/recordings/
+/clips/
+
+# IDE
+.vscode/
+.idea/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# macOS
+.DS_Store
+
+# Temporary files
+*.tmp
+*.log
+
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Distribution
+/dist/
+/build/

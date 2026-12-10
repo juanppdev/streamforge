@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+
+members = [
+    "apps/desktop",
+    "crates/core",
+    "crates/engine",
+    "crates/renderer",
+    "crates/capture",
+    "crates/audio",
+    "crates/encoder",
+    "crates/streaming",
+    "crates/multichat",
+    "crates/settings",
+]
+
+default-members = [
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Juanppdev"]
+description = "High-performance cross-platform streaming software"
+
+[workspace.dependencies]
+
+# Internal crates
+streamforge-core = { path = "crates/core" }
+streamforge-engine = { path = "crates/engine" }
+streamforge-renderer = { path = "crates/renderer" }
+streamforge-capture = { path = "crates/capture" }
+streamforge-audio = { path = "crates/audio" }
+streamforge-encoder = { path = "crates/encoder" }
+streamforge-streaming = { path = "crates/streaming" }
+streamforge-multichat = { path = "crates/multichat" }
+streamforge-settings = { path = "crates/settings" }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
