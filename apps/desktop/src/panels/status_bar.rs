@@ -28,7 +28,7 @@ impl StatusBar {
 
                 ui.separator();
 
-                Self::metric(ui, format!("UI {:.0} FPS", stats.fps));
+                Self::metric(ui, format!("UI {:.0} Hz", stats.fps));
 
                 if low_power_mode {
                     ui.separator();

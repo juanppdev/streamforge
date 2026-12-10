@@ -1,0 +1,32 @@
+{
+  "project": "StreamForge",
+  "version": "0.1.0",
+  "development_step": "A.3",
+  "optimized": true,
+  "system": {
+    "os": "Windows",
+    "gpu": "AMD Radeon(TM) Graphics",
+    "backend": "Dx12"
+  },
+  "normal_mode": {
+    "memory_mib": 297.0,
+    "cpu_percent": 0.1,
+    "ui_updates_per_second": 12
+  },
+  "low_power_mode": {
+    "memory_mib": 257.6,
+    "cpu_percent": 0.2,
+    "ui_updates_per_second": 2
+  },
+  "improvements": {
+    "normal_cpu_reduction_percent": 97.73,
+    "normal_memory_reduction_percent": 6.01,
+    "normal_ui_updates_reduction_percent": 98.65,
+    "low_power_cpu_reduction_percent": 33.33,
+    "low_power_memory_reduction_percent": 18.56,
+    "low_power_ui_updates_reduction_percent": 83.33
+  },
+  "streaming_active": false,
+  "recording_active": false,
+  "capture_active": false
+}

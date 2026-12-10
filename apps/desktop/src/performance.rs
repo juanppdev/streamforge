@@ -45,9 +45,11 @@ impl PerformanceMonitor {
     }
 
     pub fn update(&mut self) {
-        self.frame_count += 1;
+        self.frame_count = self.frame_count.saturating_add(1);
 
-        let elapsed = self.last_sample.elapsed();
+        let now = Instant::now();
+
+        let elapsed = now.duration_since(self.last_sample);
 
         if elapsed < Duration::from_secs(1) {
             return;
@@ -57,12 +59,12 @@ impl PerformanceMonitor {
 
         self.stats.fps = self.frame_count as f32 / elapsed_seconds;
 
-        self.stats.frame_time_ms = 1000.0 / self.stats.fps.max(0.001);
-
-        self.refresh_process();
+        self.stats.frame_time_ms = elapsed_seconds * 1000.0 / self.frame_count.max(1) as f32;
 
         self.frame_count = 0;
-        self.last_sample = Instant::now();
+        self.last_sample = now;
+
+        self.refresh_process();
     }
 
     fn refresh_process(&mut self) {

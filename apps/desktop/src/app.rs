@@ -32,6 +32,10 @@ impl StreamForgeApp {
     pub fn new(cc: &CreationContext<'_>) -> Result<Self> {
         cc.egui_ctx.set_visuals(Visuals::dark());
 
+        cc.egui_ctx.style_mut(|style| {
+            style.animation_time = 0.0;
+        });
+
         let render_state = cc.wgpu_render_state.as_ref().ok_or_else(|| {
             StreamForgeError::Rendering("WGPU render state is unavailable".into())
         })?;
@@ -80,9 +84,9 @@ impl StreamForgeApp {
 
     fn repaint_interval(&self) -> Duration {
         if self.low_power_mode {
-            Duration::from_millis(100)
+            Duration::from_millis(250)
         } else {
-            Duration::from_millis(16)
+            Duration::from_millis(100)
         }
     }
 

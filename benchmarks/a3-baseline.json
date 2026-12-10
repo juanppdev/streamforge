@@ -1,0 +1,23 @@
+{
+  "project": "StreamForge",
+  "version": "0.1.0",
+  "development_step": "A.3",
+  "system": {
+    "os": "Windows",
+    "gpu": "AMD Radeon(TM) Graphics",
+    "backend": "Dx12"
+  },
+  "normal_mode": {
+    "memory_mib": 316.0,
+    "cpu_percent": 4.4,
+    "ui_updates_per_second": 892
+  },
+  "low_power_mode": {
+    "memory_mib": 316.3,
+    "cpu_percent": 0.3,
+    "ui_updates_per_second": 12
+  },
+  "streaming_active": false,
+  "recording_active": false,
+  "capture_active": false
+}
