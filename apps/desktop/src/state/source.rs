@@ -88,11 +88,43 @@ pub struct Source {
 
     #[serde(default)]
     pub visual: VisualSettings,
+    #[serde(default)]
+    pub horizontal_crop: Option<[f32; 4]>,
+    #[serde(default)]
+    pub vertical_crop: Option<[f32; 4]>,
     pub horizontal_transform: SourceTransform,
     pub vertical_transform: SourceTransform,
 }
 
 impl Source {
+    pub fn crop(&self, vertical: bool) -> [f32; 4] {
+        let c = (if vertical {
+            self.vertical_crop
+        } else {
+            self.horizontal_crop
+        })
+        .unwrap_or(self.visual.crop);
+        if c.iter().all(|v| v.is_finite())
+            && c[0] >= 0.
+            && c[1] >= 0.
+            && c[2] > 0.
+            && c[3] > 0.
+            && c[0] + c[2] <= 1.00001
+            && c[1] + c[3] <= 1.00001
+        {
+            c
+        } else {
+            [0., 0., 1., 1.]
+        }
+    }
+    pub fn set_crop(&mut self, vertical: bool, crop: [f32; 4]) {
+        if vertical {
+            self.vertical_crop = Some(crop);
+        } else {
+            self.horizontal_crop = Some(crop);
+        }
+    }
+
     pub fn new(id: u64, name: impl Into<String>, kind: SourceKind) -> Self {
         Self {
             id,
@@ -106,6 +138,8 @@ impl Source {
             vertical_enabled: true,
 
             visual: VisualSettings::default(),
+            horizontal_crop: None,
+            vertical_crop: None,
             horizontal_transform: SourceTransform::default(),
             vertical_transform: SourceTransform::default(),
         }

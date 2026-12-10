@@ -169,21 +169,34 @@ impl SourcesPanel {
                                         ui.selectable_value(&mut draft.visual.fit, i, n);
                                     }
                                 });
-                            let c = &mut draft.visual.crop;
-                            ui.add(egui::Slider::new(&mut c[0], 0.0..=0.99).text("Crop X"));
-                            ui.add(egui::Slider::new(&mut c[1], 0.0..=0.99).text("Crop Y"));
-                            let max_w = 1.0 - c[0];
-                            let max_h = 1.0 - c[1];
-                            c[2] = c[2].clamp(0.01, max_w.max(0.01));
-                            c[3] = c[3].clamp(0.01, max_h.max(0.01));
-                            ui.add(
-                                egui::Slider::new(&mut c[2], 0.01..=max_w.max(0.01))
-                                    .text("Crop width"),
-                            );
-                            ui.add(
-                                egui::Slider::new(&mut c[3], 0.01..=max_h.max(0.01))
-                                    .text("Crop height"),
-                            );
+                            for (vertical, label) in
+                                [(false, "Horizontal crop"), (true, "Vertical crop")]
+                            {
+                                ui.collapsing(label, |ui| {
+                                    let mut crop = draft.crop(vertical);
+                                    let c = &mut crop;
+                                    ui.add(egui::Slider::new(&mut c[0], 0.0..=0.99).text("Crop X"));
+                                    ui.add(egui::Slider::new(&mut c[1], 0.0..=0.99).text("Crop Y"));
+                                    let max_w = 1.0 - c[0];
+                                    let max_h = 1.0 - c[1];
+                                    c[2] = c[2].clamp(0.01, max_w.max(0.01));
+                                    c[3] = c[3].clamp(0.01, max_h.max(0.01));
+                                    ui.add(
+                                        egui::Slider::new(&mut c[2], 0.01..=max_w.max(0.01))
+                                            .text("Crop width"),
+                                    );
+                                    ui.add(
+                                        egui::Slider::new(&mut c[3], 0.01..=max_h.max(0.01))
+                                            .text("Crop height"),
+                                    );
+                                    if ui.button("Reset crop").clicked() {
+                                        crop = [0., 0., 1., 1.];
+                                    }
+                                    if crop != draft.crop(vertical) {
+                                        draft.set_crop(vertical, crop);
+                                    }
+                                });
+                            }
                             ui.checkbox(&mut draft.visual.circle, "Circular mask");
                             ui.add(
                                 egui::Slider::new(&mut draft.visual.radius, 0.0..=0.5)
@@ -197,6 +210,8 @@ impl SourcesPanel {
                             ui.separator();
                             if ui.button("Apply Changes").clicked() {
                                 source.visual = draft.visual.clone();
+                                source.horizontal_crop = draft.horizontal_crop;
+                                source.vertical_crop = draft.vertical_crop;
                                 source.horizontal_enabled = draft.horizontal_enabled;
                                 source.vertical_enabled = draft.vertical_enabled;
                                 source.horizontal_transform = draft.horizontal_transform;

@@ -9,6 +9,7 @@ use streamforge_core::CanvasOrientation;
 enum Mode {
     Move,
     Resize(i32, i32),
+    Crop(i32, i32),
     Rotate,
 }
 #[derive(Clone)]
@@ -20,6 +21,8 @@ struct Gesture {
     original: SourceTransform,
     mode: Mode,
     preview: SourceTransform,
+    crop_before: [f32; 4],
+    crop_preview: [f32; 4],
 }
 #[derive(Clone)]
 struct Change {
@@ -28,6 +31,7 @@ struct Change {
     vertical: bool,
     before: SourceTransform,
     after: SourceTransform,
+    crop: Option<([f32; 4], [f32; 4])>,
 }
 #[derive(Clone, Default)]
 struct Editor {
@@ -99,6 +103,25 @@ const HANDLES: [(i32, i32); 8] = [
 fn rotation_handle(r: Rect, t: SourceTransform) -> Pos2 {
     point(r, t, 0., -1.) + rotate(egui::vec2(0., -22.), t.rotation)
 }
+fn crop_drag(g: &Gesture, r: Rect, p: Pos2, x: i32, y: i32) -> [f32; 4] {
+    let d = rotate(p - g.start, -g.original.rotation);
+    let [u, v, w, h] = g.crop_before;
+    let dx = d.x / (g.original.width * r.width()).max(1.) * w;
+    let dy = d.y / (g.original.height * r.height()).max(1.) * h;
+    let (mut l, mut top, mut right, mut bottom) = (u, v, u + w, v + h);
+    let eps = 0.001_f32.min(w).min(h);
+    if x < 0 {
+        l = (u + dx).clamp(0., right - eps);
+    } else if x > 0 {
+        right = (right + dx).clamp(l + eps, 1.);
+    }
+    if y < 0 {
+        top = (v + dy).clamp(0., bottom - eps);
+    } else if y > 0 {
+        bottom = (bottom + dy).clamp(top + eps, 1.);
+    }
+    [l, top, right - l, bottom - top]
+}
 fn calculate(g: &Gesture, r: Rect, p: Pos2, shift: bool, snap: bool) -> SourceTransform {
     let mut t = g.original;
     let d = p - g.start;
@@ -120,6 +143,7 @@ fn calculate(g: &Gesture, r: Rect, p: Pos2, shift: bool, snap: bool) -> SourceTr
                 }
             }
         }
+        Mode::Crop(_, _) => {}
         Mode::Rotate => {
             let c = center(r, t);
             let a = g.start - c;
@@ -182,6 +206,7 @@ pub fn draft(ctx: &egui::Context, state: &StudioState) -> Option<Source> {
         .find(|s| s.id == g.source && !s.locked && eligible(s, g.vertical))?
         .clone();
     assign(&mut s, g.vertical, g.preview);
+    s.set_crop(g.vertical, g.crop_preview);
     Some(s)
 }
 fn apply(state: &mut StudioState, c: &Change, undo: bool) -> bool {
@@ -191,6 +216,13 @@ fn apply(state: &mut StudioState, c: &Change, undo: bool) -> bool {
         .find(|s| s.id == c.scene)
         .and_then(|s| s.sources.iter_mut().find(|s| s.id == c.source && !s.locked))
     {
+        if let Some((before, after)) = c.crop {
+            if s.crop(c.vertical) != if undo { after } else { before } {
+                return false;
+            }
+            s.set_crop(c.vertical, if undo { before } else { after });
+            return true;
+        }
         let expected = if undo { c.after } else { c.before };
         if transform(s, c.vertical) != expected {
             return false;
@@ -255,6 +287,7 @@ fn record(e: &mut Editor, state: &mut StudioState, after: SourceTransform) {
             vertical: e.vertical,
             before: transform(&s, e.vertical),
             after,
+            crop: None,
         };
         if c.before != c.after && apply(state, &c, false) {
             e.undo.push(c);
@@ -362,7 +395,32 @@ fn keyboard(ui: &Ui, e: &mut Editor, state: &mut StudioState) {
             m.shift,
         )
     });
-    if undo {
+    let (copy, paste_key, duplicate, reset) = ui.input(|i| {
+        (
+            (i.modifiers.command && i.key_pressed(egui::Key::C))
+                || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+            (i.modifiers.command && i.key_pressed(egui::Key::V))
+                || i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
+            i.modifiers.command && i.key_pressed(egui::Key::D),
+            i.modifiers.command && i.key_pressed(egui::Key::R),
+        )
+    });
+    if copy {
+        if let Some(s) = selected(state) {
+            e.clipboard = Some(s);
+            state.notification = Some("Source copied".into());
+        }
+    } else if paste_key {
+        if let Some(s) = e.clipboard.clone() {
+            paste(state, s);
+        }
+    } else if duplicate {
+        if let Some(s) = selected(state) {
+            paste(state, s);
+        }
+    } else if reset {
+        record(e, state, SourceTransform::default());
+    } else if undo {
         history_step(e, state, true);
     } else if redo {
         history_step(e, state, false);
@@ -391,35 +449,19 @@ pub fn toolbar(ui: &mut Ui, state: &mut StudioState) {
         keyboard(ui, &mut e, state);
     }
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut e.vertical, false, "Horizontal");
-        ui.selectable_value(&mut e.vertical, true, "Vertical");
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.menu_button("Source actions", |ui| actions(ui, &mut e, state));
-        });
-        if ui
-            .add_enabled(
-                !busy && !e.undo.is_empty(),
-                egui::Button::new(format!("Undo transform ({})", e.undo.len())),
-            )
-            .clicked()
-        {
+        ui.selectable_value(&mut e.vertical,false,"Horizontal");
+        ui.selectable_value(&mut e.vertical,true,"Vertical");
+        ui.add_enabled_ui(!busy,|ui|{ui.menu_button("Source actions",|ui|actions(ui,&mut e,state));});
+        if ui.add_enabled(!busy && !e.undo.is_empty(), egui::Button::new(format!("Undo transform ({})", e.undo.len()))).clicked() {
             history_step(&mut e, state, true);
             ui.ctx().request_repaint();
         }
-        if ui
-            .add_enabled(
-                !busy && !e.redo.is_empty(),
-                egui::Button::new(format!("Redo transform ({})", e.redo.len())),
-            )
-            .clicked()
-        {
+        if ui.add_enabled(!busy && !e.redo.is_empty(), egui::Button::new(format!("Redo transform ({})", e.redo.len()))).clicked() {
             history_step(&mut e, state, false);
             ui.ctx().request_repaint();
         }
-        if busy {
-            ui.small("Finish gesture or close Visual properties first");
-        }
-        ui.small("Shift: proportional / angle snap · Alt: disable position snap · Esc: cancel");
+        if busy { ui.small("Finish gesture or close Visual properties first"); }
+        ui.small("Shift: proportional / angle snap · Alt: disable position snap / crop handles (active canvas) · Esc: cancel");
     });
     ui.ctx().data_mut(|d| d.insert_temp(key(), e));
 }
@@ -473,7 +515,16 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                     HANDLES
                         .iter()
                         .find(|&&(x, y)| point(r, t, x as f32, y as f32).distance(start) < 8.)
-                        .map(|&(x, y)| (s, Mode::Resize(x, y)))
+                        .map(|&(x, y)| {
+                            (
+                                s,
+                                if ctx.input(|i| i.modifiers.alt) {
+                                    Mode::Crop(x, y)
+                                } else {
+                                    Mode::Resize(x, y)
+                                },
+                            )
+                        })
                 }
             });
             let picked = handle.or_else(|| {
@@ -495,6 +546,8 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                         original: t,
                         mode,
                         preview: t,
+                        crop_before: s.crop(v),
+                        crop_preview: s.crop(v),
                     });
                 }
             }
@@ -568,6 +621,13 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                         }
                     }
                 }
+                if let Mode::Crop(x, y) = g.mode {
+                    let crop = crop_drag(g, r, p, x, y);
+                    if crop != g.crop_preview {
+                        g.crop_preview = crop;
+                        ctx.request_repaint();
+                    }
+                }
                 if next != g.preview {
                     g.preview = next;
                     ctx.request_repaint();
@@ -580,6 +640,11 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                     vertical: v,
                     before: g.original,
                     after: g.preview,
+                    crop: if matches!(g.mode, Mode::Crop(_, _)) {
+                        Some((g.crop_before, g.crop_preview))
+                    } else {
+                        None
+                    },
                 });
                 e.gesture = None;
                 ctx.request_repaint();
@@ -590,7 +655,7 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
         }
     }
     if let Some(c) = commit {
-        if c.before != c.after {
+        if c.before != c.after || c.crop.is_some_and(|(a, b)| a != b) {
             if apply(state, &c, false) {
                 e.undo.push(c);
                 if e.undo.len() > 100 {
@@ -646,6 +711,39 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
             .is_some_and(|g| g.vertical == v && g.mode == Mode::Move)
             && t.rotation.abs() < 0.001
         {
+            if !ctx.input(|i| i.modifiers.alt) {
+                if let Some(sc) = state.active_scene() {
+                    for other in sc.sources.iter().filter(|o| o.id != s.id && eligible(o, v)) {
+                        let a = transform(other, v);
+                        if a.rotation.abs() < 0.001 {
+                            for x in [a.x, a.x + a.width / 2., a.x + a.width] {
+                                if [t.x, t.x + t.width / 2., t.x + t.width]
+                                    .iter()
+                                    .any(|b| (*b - x).abs() * r.width() < 0.5)
+                                {
+                                    let px = r.left() + x * r.width();
+                                    painter.line_segment(
+                                        [egui::pos2(px, r.top()), egui::pos2(px, r.bottom())],
+                                        Stroke::new(1., Color32::GREEN),
+                                    );
+                                }
+                            }
+                            for y in [a.y, a.y + a.height / 2., a.y + a.height] {
+                                if [t.y, t.y + t.height / 2., t.y + t.height]
+                                    .iter()
+                                    .any(|b| (*b - y).abs() * r.height() < 0.5)
+                                {
+                                    let py = r.top() + y * r.height();
+                                    painter.line_segment(
+                                        [egui::pos2(r.left(), py), egui::pos2(r.right(), py)],
+                                        Stroke::new(1., Color32::GREEN),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let c = center(r, t);
             if (c.x - r.center().x).abs() < 0.5 {
                 painter.line_segment(
@@ -712,6 +810,7 @@ mod history_tests {
             vertical: false,
             before,
             after,
+            crop: None,
         };
         assert!(apply(&mut state, &c, false));
         let mut e = Editor::default();
@@ -730,5 +829,34 @@ mod history_tests {
             .locked = true;
         assert!(!history_step(&mut e, &mut state, true));
         assert_eq!(e.undo.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod independent_crop_tests {
+    use super::*;
+    #[test]
+    fn crop_history_is_orientation_specific() {
+        let mut state = StudioState::default();
+        state.add_source(SourceKind::Image);
+        let s = selected(&state).unwrap();
+        let before = s.crop(false);
+        let after = [0.1, 0.2, 0.7, 0.6];
+        let c = Change {
+            scene: state.selected_scene.unwrap(),
+            source: s.id,
+            vertical: false,
+            before: s.horizontal_transform,
+            after: s.horizontal_transform,
+            crop: Some((before, after)),
+        };
+        assert!(apply(&mut state, &c, false));
+        let edited = selected(&state).unwrap();
+        assert_eq!(edited.crop(false), after);
+        assert_eq!(edited.crop(true), s.crop(true));
+        assert!(apply(&mut state, &c, true));
+        assert_eq!(selected(&state).unwrap().crop(false), before);
+        assert!(apply(&mut state, &c, false));
+        assert_eq!(selected(&state).unwrap().crop(true), s.crop(true));
     }
 }
