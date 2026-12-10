@@ -314,7 +314,9 @@ impl ForgeRenderer {
         })?;
 
         let previous = canvas.resize(&mut self.resources, resolution)?;
-        if previous.is_some() { self.stats.register_submission(1); }
+        if previous.is_some() {
+            self.stats.register_submission(1);
+        }
         Ok(previous)
     }
 

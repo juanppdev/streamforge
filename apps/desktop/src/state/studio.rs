@@ -140,23 +140,55 @@ impl StudioState {
         let mut ids = HashSet::new();
         anyhow::ensure!(!self.scenes.is_empty(), "At least one scene is required");
         for scene in &self.scenes {
-            anyhow::ensure!(scene.id != 0 && ids.insert(scene.id), "Duplicate or invalid scene ID");
+            anyhow::ensure!(
+                scene.id != 0 && ids.insert(scene.id),
+                "Duplicate or invalid scene ID"
+            );
             for source in &scene.sources {
-                anyhow::ensure!(source.id != 0 && ids.insert(source.id), "Duplicate or invalid source ID");
+                anyhow::ensure!(
+                    source.id != 0 && ids.insert(source.id),
+                    "Duplicate or invalid source ID"
+                );
                 for t in [source.horizontal_transform, source.vertical_transform] {
-                    anyhow::ensure!([t.x,t.y,t.width,t.height,t.rotation,t.opacity].iter().all(|v| v.is_finite()) && t.width > 0.0 && t.height > 0.0 && (0.0..=1.0).contains(&t.opacity), "Invalid source transform");
+                    anyhow::ensure!(
+                        [t.x, t.y, t.width, t.height, t.rotation, t.opacity]
+                            .iter()
+                            .all(|v| v.is_finite())
+                            && t.width > 0.0
+                            && t.height > 0.0
+                            && (0.0..=1.0).contains(&t.opacity),
+                        "Invalid source transform"
+                    );
                 }
             }
         }
         for channel in &self.audio_channels {
-            anyhow::ensure!(channel.id != 0 && ids.insert(channel.id), "Duplicate or invalid audio ID");
-            anyhow::ensure!(channel.volume.is_finite() && channel.volume >= 0.0, "Invalid audio volume");
+            anyhow::ensure!(
+                channel.id != 0 && ids.insert(channel.id),
+                "Duplicate or invalid audio ID"
+            );
+            anyhow::ensure!(
+                channel.volume.is_finite() && channel.volume >= 0.0,
+                "Invalid audio volume"
+            );
         }
-        if !self.scenes.iter().any(|s| Some(s.id) == self.selected_scene) {
+        if !self
+            .scenes
+            .iter()
+            .any(|s| Some(s.id) == self.selected_scene)
+        {
             self.selected_scene = self.scenes.first().map(|s| s.id);
             self.selected_source = None;
         }
-        if !self.scenes.iter().filter(|s| Some(s.id) == self.selected_scene).flat_map(|s| &s.sources).any(|s| Some(s.id) == self.selected_source) { self.selected_source = None; }
+        if !self
+            .scenes
+            .iter()
+            .filter(|s| Some(s.id) == self.selected_scene)
+            .flat_map(|s| &s.sources)
+            .any(|s| Some(s.id) == self.selected_source)
+        {
+            self.selected_source = None;
+        }
         let max_id = ids.into_iter().max().unwrap_or(0);
         anyhow::ensure!(max_id < u64::MAX - 1_000_000, "ID range exhausted");
         self.next_id = max_id + 1;

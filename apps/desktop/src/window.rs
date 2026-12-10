@@ -13,7 +13,11 @@ pub fn create_window_options(settings: &WindowSettings) -> NativeOptions {
         .with_resizable(true)
         .with_decorations(true);
 
-    let viewport = if let Some(position) = settings.position { viewport.with_position(position) } else { viewport };
+    let viewport = if let Some(position) = settings.position {
+        viewport.with_position(position)
+    } else {
+        viewport
+    };
 
     NativeOptions {
         viewport,

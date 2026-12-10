@@ -1,0 +1,82 @@
+{
+  "stage": "B.3",
+  "name": "Horizontal GPU Canvas",
+  "status": "completed_with_followups",
+  "benchmark_status": "passed_with_observations",
+  "environment": {
+    "platform": "Windows",
+    "build": "Release",
+    "idle_seconds": 30,
+    "resolution": {
+      "width": 2560,
+      "height": 1440
+    },
+    "cpu_samples_per_mode": 1
+  },
+  "validation": {
+    "initial_passed": 9,
+    "initial_total": 9,
+    "regression_passed": 42,
+    "regression_total": 42,
+    "benchmark_targets_passed": 9,
+    "benchmark_targets_total": 9
+  },
+  "normal": {
+    "ram_mib": 296.7,
+    "cpu_percent": 0.2,
+    "ui_hz": 12
+  },
+  "low_power": {
+    "ram_mib": 297.3,
+    "cpu_percent": 0.1,
+    "ui_hz": 4
+  },
+  "canvas": {
+    "target_memory_mib": 14.06,
+    "uniform_buffer_bytes": 16,
+    "submitted_frames_before": 1,
+    "submitted_frames_after": 1,
+    "render_passes_before": 1,
+    "render_passes_after": 1,
+    "skipped_updates_cumulative": 8500,
+    "resize_count": 0,
+    "pattern_changes": 0,
+    "last_cpu_submission_ms": 0.75,
+    "preview_cpu_readback": "disabled"
+  },
+  "resources": {
+    "active_memory_mib": 14.06,
+    "cached_memory_reported": 0,
+    "peak_memory_mib": 14.06,
+    "active_textures": 1,
+    "active_buffers": 1,
+    "cached_textures": 0,
+    "cached_buffers": 0,
+    "total_allocations": 2,
+    "total_reuses": 0,
+    "total_evictions": 0,
+    "rejected_allocations": 0,
+    "diagnostic": "PASSED"
+  },
+  "baseline_b2": {
+    "normal": {
+      "ram_mib": 299.8,
+      "cpu_percent": 0.3,
+      "ui_hz": 12
+    },
+    "low_power": {
+      "ram_mib": 256.3,
+      "cpu_percent": 0.1,
+      "ui_hz": 4
+    }
+  },
+  "observations": [
+    "User-reported measurements; not independently reproduced.",
+    "QHD rather than planned Full HD; memory units inferred as MiB for active and peak values.",
+    "Single CPU sample per mode; no average.",
+    "Low Power RAM increased 41 MiB versus B.2; cause not established.",
+    "Resource diagnostic and counters may represent different measurement moments.",
+    "Submission time is CPU-side, not GPU execution time.",
+    "Static canvas only; real video, long-duration stability, device-loss recovery and macOS remain unvalidated."
+  ]
+}

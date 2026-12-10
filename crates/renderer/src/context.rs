@@ -83,9 +83,19 @@ impl GpuContext {
 }
 
 /// Check creation/validation errors before publishing a GPU resource.
-pub(crate) fn checked_gpu<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> streamforge_core::Result<T> {
-    use std::{future::Future, task::{Context, Poll, Waker}};
-    for filter in [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation] {
+pub(crate) fn checked_gpu<T>(
+    device: &wgpu::Device,
+    create: impl FnOnce() -> T,
+) -> streamforge_core::Result<T> {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+    for filter in [
+        wgpu::ErrorFilter::OutOfMemory,
+        wgpu::ErrorFilter::Internal,
+        wgpu::ErrorFilter::Validation,
+    ] {
         device.push_error_scope(filter);
     }
     let value = create();
@@ -95,13 +105,24 @@ pub(crate) fn checked_gpu<T>(device: &wgpu::Device, create: impl FnOnce() -> T) 
         let mut cx = Context::from_waker(Waker::noop());
         loop {
             match future.as_mut().poll(&mut cx) {
-                Poll::Ready(result) => { if let Some(e) = result { error = Some(e.to_string()); } break; }
+                Poll::Ready(result) => {
+                    if let Some(e) = result {
+                        error = Some(e.to_string());
+                    }
+                    break;
+                }
                 Poll::Pending => {
-                    if let Err(e) = device.poll(wgpu::PollType::Poll) { error = Some(e.to_string()); break; }
+                    if let Err(e) = device.poll(wgpu::PollType::Poll) {
+                        error = Some(e.to_string());
+                        break;
+                    }
                     std::thread::yield_now();
                 }
             }
         }
     }
-    match error { Some(e) => Err(streamforge_core::StreamForgeError::Rendering(e)), None => Ok(value) }
+    match error {
+        Some(e) => Err(streamforge_core::StreamForgeError::Rendering(e)),
+        None => Ok(value),
+    }
 }

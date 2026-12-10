@@ -111,14 +111,15 @@ impl HorizontalCanvasRenderer {
         let view = self.target.create_view(resources)?;
         let context = resources.context();
         crate::context::checked_gpu(context.device(), || -> Result<()> {
-        self.pipeline.update_uniforms(resources, uniforms)?;
+            self.pipeline.update_uniforms(resources, uniforms)?;
 
-        let mut encoder = context.create_command_encoder("StreamForge Horizontal Canvas Encoder");
+            let mut encoder =
+                context.create_command_encoder("StreamForge Horizontal Canvas Encoder");
 
-        self.pipeline.render(&mut encoder, &view);
+            self.pipeline.render(&mut encoder, &view);
 
-        context.submit(encoder);
-        Ok(())
+            context.submit(encoder);
+            Ok(())
         })??;
 
         self.dirty = false;
@@ -152,7 +153,10 @@ impl HorizontalCanvasRenderer {
             let view = new_target.create_view(resources)?;
             let context = resources.context();
             crate::context::checked_gpu(context.device(), || -> Result<()> {
-                self.pipeline.update_uniforms(resources, CanvasUniforms::new(resolution.width, resolution.height, self.pattern))?;
+                self.pipeline.update_uniforms(
+                    resources,
+                    CanvasUniforms::new(resolution.width, resolution.height, self.pattern),
+                )?;
                 let mut encoder = context.create_command_encoder("Provisional canvas");
                 self.pipeline.render(&mut encoder, &view);
                 context.submit(encoder);
@@ -167,7 +171,8 @@ impl HorizontalCanvasRenderer {
         let previous_target = std::mem::replace(&mut self.target, new_target);
 
         self.dirty = false;
-        self.stats.record_render(started.elapsed().as_secs_f64() * 1000.0);
+        self.stats
+            .record_render(started.elapsed().as_secs_f64() * 1000.0);
         self.stats.record_resize();
 
         self.stats.set_target_memory(self.target.estimated_bytes());

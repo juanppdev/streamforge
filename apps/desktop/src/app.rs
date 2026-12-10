@@ -81,7 +81,10 @@ pub struct StreamForgeApp {
 
     canvas_texture_registry: CanvasTextureRegistry,
 
-    retired_canvas_targets: Vec<(CanvasRenderTarget, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    retired_canvas_targets: Vec<(
+        CanvasRenderTarget,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )>,
     pending_snapshot: Option<(SettingsSnapshot, String)>,
     budget_retry_at: Instant,
 
@@ -147,10 +150,25 @@ impl StreamForgeApp {
             recovered = true;
             tracing::warn!("Invalid saved configuration; repairing video and scene data");
             snapshot.studio.video = Default::default();
-            if snapshot.studio.validate_structure().is_err() { snapshot.studio = Default::default(); }
+            if snapshot.studio.validate_structure().is_err() {
+                snapshot.studio = Default::default();
+            }
         }
-        for (w,h) in [(snapshot.studio.video.horizontal_width,snapshot.studio.video.horizontal_height),(snapshot.studio.video.vertical_width,snapshot.studio.video.vertical_height)] {
-            if !renderer.context().supports_texture_size(w,h) { recovered = true; snapshot.studio.video = Default::default(); break; }
+        for (w, h) in [
+            (
+                snapshot.studio.video.horizontal_width,
+                snapshot.studio.video.horizontal_height,
+            ),
+            (
+                snapshot.studio.video.vertical_width,
+                snapshot.studio.video.vertical_height,
+            ),
+        ] {
+            if !renderer.context().supports_texture_size(w, h) {
+                recovered = true;
+                snapshot.studio.video = Default::default();
+                break;
+            }
         }
         let mut config = EngineConfig::default();
 
@@ -203,7 +221,10 @@ impl StreamForgeApp {
             snapshot.studio.video.horizontal_height = Resolution::HD.height;
             renderer.initialize_horizontal_canvas(Resolution::HD)?;
         }
-        if recovered { snapshot.studio.notification = Some("Invalid settings recovered; review video and scene settings.".into()); }
+        if recovered {
+            snapshot.studio.notification =
+                Some("Invalid settings recovered; review video and scene settings.".into());
+        }
 
         let mut canvas_texture_registry = CanvasTextureRegistry::new(render_state.clone());
 
@@ -438,7 +459,9 @@ impl StreamForgeApp {
         config.horizontal.bitrate = self.studio.video.bitrate_kbps;
         config.vertical.bitrate = self.studio.video.bitrate_kbps;
         config.vertical_enabled = self.vertical_canvas.enabled;
-        if let Err(error) = self.engine.update_config(config) { tracing::warn!(%error, "Engine config rejected"); }
+        if let Err(error) = self.engine.update_config(config) {
+            tracing::warn!(%error, "Engine config rejected");
+        }
     }
 
     fn refresh_storage_info(&mut self) {
@@ -560,7 +583,9 @@ impl StreamForgeApp {
                 let store = self.autosave.store();
 
                 anyhow::ensure!(
-                    path.as_path() != store.primary_path() && path.as_path() != store.backup_path() && path != store.manual_backup_path(),
+                    path.as_path() != store.primary_path()
+                        && path.as_path() != store.backup_path()
+                        && path != store.manual_backup_path(),
                     "Select an external export file"
                 );
 
@@ -584,7 +609,8 @@ impl StreamForgeApp {
 
                 Self::validate_imported_snapshot(&mut snapshot)?;
 
-                self.pending_snapshot = Some((snapshot, "Configuration imported successfully.".into()));
+                self.pending_snapshot =
+                    Some((snapshot, "Configuration imported successfully.".into()));
                 ctx.request_repaint();
                 Ok(None)
             }
@@ -734,7 +760,9 @@ impl StreamForgeApp {
     }
 
     fn update_gpu_resources(&mut self) {
-        if self.resource_low_power_mode != self.low_power_mode && Instant::now() >= self.budget_retry_at {
+        if self.resource_low_power_mode != self.low_power_mode
+            && Instant::now() >= self.budget_retry_at
+        {
             let budget = if self.low_power_mode {
                 MemoryBudget::low_power()
             } else {
@@ -782,52 +810,83 @@ impl StreamForgeApp {
             self.horizontal_canvas.resolution = resolution;
             let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let signal = completed.clone();
-            self.renderer.context().queue().on_submitted_work_done(move || {
-                signal.store(true, std::sync::atomic::Ordering::Release);
-            });
+            self.renderer
+                .context()
+                .queue()
+                .on_submitted_work_done(move || {
+                    signal.store(true, std::sync::atomic::Ordering::Release);
+                });
             self.retired_canvas_targets.push((previous, completed));
         }
         Ok(())
     }
 
     fn update_horizontal_gpu_canvas(&mut self) -> Result<()> {
-        let requested = Resolution::new(self.studio.video.horizontal_width, self.studio.video.horizontal_height);
+        let requested = Resolution::new(
+            self.studio.video.horizontal_width,
+            self.studio.video.horizontal_height,
+        );
         self.resize_preview(requested)?;
         self.renderer.render_horizontal_canvas()?;
         Ok(())
     }
 
     fn release_retired_canvas_targets(&mut self) {
-        if self.retired_canvas_targets.is_empty() { return; }
-        if let Err(error) = self.renderer.context().device().poll(eframe::egui_wgpu::wgpu::PollType::Poll) {
+        if self.retired_canvas_targets.is_empty() {
+            return;
+        }
+        if let Err(error) = self
+            .renderer
+            .context()
+            .device()
+            .poll(eframe::egui_wgpu::wgpu::PollType::Poll)
+        {
             tracing::error!(%error, "GPU retirement poll failed");
             return;
         }
         let mut i = 0;
         while i < self.retired_canvas_targets.len() {
-            if self.retired_canvas_targets[i].1.load(std::sync::atomic::Ordering::Acquire) {
+            if self.retired_canvas_targets[i]
+                .1
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
                 let (target, _) = self.retired_canvas_targets.swap_remove(i);
-                if let Err(error) = self.renderer.release_canvas_target(target) { tracing::error!(%error, "Target release failed"); }
-            } else { i += 1; }
+                if let Err(error) = self.renderer.release_canvas_target(target) {
+                    tracing::error!(%error, "Target release failed");
+                }
+            } else {
+                i += 1;
+            }
         }
     }
 
     fn apply_pending_snapshot(&mut self, ctx: &Context) {
-        let Some((mut snapshot, message)) = self.pending_snapshot.take() else { return; };
+        let Some((mut snapshot, message)) = self.pending_snapshot.take() else {
+            return;
+        };
         let result = (|| -> anyhow::Result<()> {
             Self::validate_imported_snapshot(&mut snapshot)?;
             let v = &snapshot.studio.video;
-            for (w,h) in [(v.horizontal_width,v.horizontal_height),(v.vertical_width,v.vertical_height)] {
-                anyhow::ensure!(self.renderer.context().supports_texture_size(w,h), "Resolution exceeds GPU limits");
+            for (w, h) in [
+                (v.horizontal_width, v.horizontal_height),
+                (v.vertical_width, v.vertical_height),
+            ] {
+                anyhow::ensure!(
+                    self.renderer.context().supports_texture_size(w, h),
+                    "Resolution exceeds GPU limits"
+                );
             }
-            self.resize_preview(Resolution::new(v.horizontal_width,v.horizontal_height))?;
+            self.resize_preview(Resolution::new(v.horizontal_width, v.horizontal_height))?;
             self.apply_settings_snapshot(ctx, snapshot);
             self.sync_video_settings();
             let confirmed = self.create_settings_snapshot();
             self.autosave.force_save(&confirmed)?;
             Ok(())
         })();
-        self.studio.notification = Some(match result { Ok(()) => message, Err(e) => format!("Configuration operation failed: {e}") });
+        self.studio.notification = Some(match result {
+            Ok(()) => message,
+            Err(e) => format!("Configuration operation failed: {e}"),
+        });
         self.refresh_storage_info();
     }
 

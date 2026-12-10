@@ -25,105 +25,109 @@ impl CanvasPipeline {
         let uniform_buffer = resources.buffer(uniform_buffer_id)?;
 
         let created = crate::context::checked_gpu(device, || {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("StreamForge Canvas Shader"),
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("StreamForge Canvas Shader"),
 
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/test_pattern.wgsl").into()),
-        });
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/test_pattern.wgsl").into()),
+            });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("StreamForge Canvas Bind Group Layout"),
+            let bind_group_layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("StreamForge Canvas Bind Group Layout"),
 
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
 
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
 
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
 
-                    has_dynamic_offset: false,
+                            has_dynamic_offset: false,
 
-                    min_binding_size: wgpu::BufferSize::new(CanvasUniforms::SIZE),
+                            min_binding_size: wgpu::BufferSize::new(CanvasUniforms::SIZE),
+                        },
+
+                        count: None,
+                    }],
+                });
+
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("StreamForge Canvas Bind Group"),
+
+                layout: &bind_group_layout,
+
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+
+                    resource: uniform_buffer.as_entire_binding(),
+                }],
+            });
+
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("StreamForge Canvas Pipeline Layout"),
+
+                bind_group_layouts: &[&bind_group_layout],
+
+                push_constant_ranges: &[],
+            });
+
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("StreamForge Canvas Render Pipeline"),
+
+                layout: Some(&pipeline_layout),
+
+                vertex: wgpu::VertexState {
+                    module: &shader,
+
+                    entry_point: Some("vs_main"),
+
+                    buffers: &[],
+
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
 
-                count: None,
-            }],
-        });
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("StreamForge Canvas Bind Group"),
+                    entry_point: Some("fs_main"),
 
-            layout: &bind_group_layout,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: Self::FORMAT,
 
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                        blend: None,
 
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("StreamForge Canvas Pipeline Layout"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
 
-            bind_group_layouts: &[&bind_group_layout],
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
 
-            push_constant_ranges: &[],
-        });
+                    cull_mode: None,
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("StreamForge Canvas Render Pipeline"),
+                    ..Default::default()
+                },
 
-            layout: Some(&pipeline_layout),
+                depth_stencil: None,
 
-            vertex: wgpu::VertexState {
-                module: &shader,
+                multisample: wgpu::MultisampleState::default(),
 
-                entry_point: Some("vs_main"),
+                multiview: None,
 
-                buffers: &[],
+                cache: None,
+            });
 
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-
-                entry_point: Some("fs_main"),
-
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: Self::FORMAT,
-
-                    blend: None,
-
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-
-                cull_mode: None,
-
-                ..Default::default()
-            },
-
-            depth_stencil: None,
-
-            multisample: wgpu::MultisampleState::default(),
-
-            multiview: None,
-
-            cache: None,
-        });
-
-        (pipeline, bind_group)
+            (pipeline, bind_group)
         });
         let (pipeline, bind_group) = match created {
             Ok(value) => value,
-            Err(error) => { let _ = resources.discard_buffer(uniform_buffer_id); return Err(error); }
+            Err(error) => {
+                let _ = resources.discard_buffer(uniform_buffer_id);
+                return Err(error);
+            }
         };
         tracing::info!("Canvas render pipeline created");
 

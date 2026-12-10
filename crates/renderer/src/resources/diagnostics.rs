@@ -94,8 +94,20 @@ impl ResourceDiagnostics {
 
         // Liberar recursos incluso si la prueba falla.
         let failed = !matches!(&result, Ok(true));
-        let texture_cleanup = held_texture.map(|id| if failed { manager.discard_texture(id) } else { manager.release_texture(id) });
-        let buffer_cleanup = held_buffer.map(|id| if failed { manager.discard_buffer(id) } else { manager.release_buffer(id) });
+        let texture_cleanup = held_texture.map(|id| {
+            if failed {
+                manager.discard_texture(id)
+            } else {
+                manager.release_texture(id)
+            }
+        });
+        let buffer_cleanup = held_buffer.map(|id| {
+            if failed {
+                manager.discard_buffer(id)
+            } else {
+                manager.release_buffer(id)
+            }
+        });
         let stale_ids_rejected = result?;
         texture_cleanup.transpose()?;
         buffer_cleanup.transpose()?;

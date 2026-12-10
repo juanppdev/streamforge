@@ -55,7 +55,14 @@ impl StudioPanel {
                     state.show_chat,
                 );
 
-                Self::render_preview(ui, &geometry, horizontal, vertical, horizontal_texture, colors);
+                Self::render_preview(
+                    ui,
+                    &geometry,
+                    horizontal,
+                    vertical,
+                    horizontal_texture,
+                    colors,
+                );
 
                 Self::render_chat(ui, state, &geometry, colors);
 

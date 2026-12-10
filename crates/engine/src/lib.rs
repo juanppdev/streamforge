@@ -116,8 +116,13 @@ impl StreamForgeEngine {
     }
 
     pub fn update_config(&mut self, config: EngineConfig) -> Result<()> {
-        if self.state != EngineState::Ready || !config.horizontal.is_valid() || !config.vertical.is_valid() {
-            return Err(StreamForgeError::InvalidConfiguration("Engine cannot apply video configuration".into()));
+        if self.state != EngineState::Ready
+            || !config.horizontal.is_valid()
+            || !config.vertical.is_valid()
+        {
+            return Err(StreamForgeError::InvalidConfiguration(
+                "Engine cannot apply video configuration".into(),
+            ));
         }
         self.config = config;
         Ok(())

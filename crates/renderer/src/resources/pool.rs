@@ -116,7 +116,9 @@ where
     }
 
     pub fn discard(&mut self, id: ResourceId) -> bool {
-        let Some(entry) = self.active.remove(&id) else { return false; };
+        let Some(entry) = self.active.remove(&id) else {
+            return false;
+        };
         self.stats.active_resources -= 1;
         self.stats.active_bytes -= entry.bytes;
         self.stats.evictions = self.stats.evictions.saturating_add(1);

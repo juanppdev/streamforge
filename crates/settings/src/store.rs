@@ -237,7 +237,9 @@ impl SettingsStore {
         Ok(data)
     }
 
-    pub fn manual_backup_path(&self) -> PathBuf { self.config_directory().join("settings.manual-backup.json") }
+    pub fn manual_backup_path(&self) -> PathBuf {
+        self.config_directory().join("settings.manual-backup.json")
+    }
 
     pub fn create_backup<T>(&self, data: &T) -> Result<()>
     where
@@ -258,7 +260,11 @@ impl SettingsStore {
         T: DeserializeOwned,
     {
         let manual = self.manual_backup_path();
-        if manual.exists() { self.read_file::<T>(&manual) } else { self.read_file::<T>(&self.backup) }
+        if manual.exists() {
+            self.read_file::<T>(&manual)
+        } else {
+            self.read_file::<T>(&self.backup)
+        }
     }
 
     pub fn config_directory(&self) -> &Path {
@@ -280,9 +286,13 @@ impl SettingsStore {
     }
 
     pub fn backup_size(&self) -> Option<u64> {
-        std::fs::metadata(if self.manual_backup_path().exists() { self.manual_backup_path() } else { self.backup.clone() })
-            .ok()
-            .map(|metadata| metadata.len())
+        std::fs::metadata(if self.manual_backup_path().exists() {
+            self.manual_backup_path()
+        } else {
+            self.backup.clone()
+        })
+        .ok()
+        .map(|metadata| metadata.len())
     }
 }
 
@@ -466,7 +476,10 @@ mod stabilization_tests {
     #[test]
     fn manual_backup_survives_automatic_rotation() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SettingsStore::new(dir.path().join("settings.json"), dir.path().join("settings.backup.json"));
+        let store = SettingsStore::new(
+            dir.path().join("settings.json"),
+            dir.path().join("settings.backup.json"),
+        );
         store.save(&1u32).unwrap();
         store.create_backup(&1u32).unwrap();
         store.save(&2u32).unwrap();
