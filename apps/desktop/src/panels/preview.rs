@@ -1,16 +1,19 @@
-use egui::{Color32, RichText, Ui, Vec2};
+use egui::{RichText, Ui, Vec2};
 
 use streamforge_renderer::Canvas;
 
-use crate::components::CanvasPreview;
+use crate::{
+    components::CanvasPreview,
+    theme::{Spacing, ThemeColors, Typography},
+};
 
 pub struct PreviewPanel;
 
 impl PreviewPanel {
-    pub fn show(ui: &mut Ui, horizontal: &Canvas, vertical: &Canvas) {
+    pub fn show(ui: &mut Ui, horizontal: &Canvas, vertical: &Canvas, colors: &ThemeColors) {
         let available = ui.available_size();
 
-        let spacing = 16.0;
+        let spacing = Spacing::LG;
 
         let preview_height = (available.y - 36.0).max(0.0);
 
@@ -33,38 +36,48 @@ impl PreviewPanel {
                 ui.spacing_mut().item_spacing.x = spacing;
 
                 ui.vertical(|ui| {
-                    Self::label(ui, "Horizontal");
+                    Self::label(ui, "Horizontal", colors);
 
-                    ui.add_space(6.0);
+                    ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show(ui, horizontal, Vec2::new(horizontal_width, height));
+                    CanvasPreview::show(
+                        ui,
+                        horizontal,
+                        Vec2::new(horizontal_width, height),
+                        colors,
+                    );
                 });
 
                 ui.vertical(|ui| {
-                    Self::label(ui, "Vertical");
+                    Self::label(ui, "Vertical", colors);
 
-                    ui.add_space(6.0);
+                    ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show(ui, vertical, Vec2::new(vertical_width, height));
+                    CanvasPreview::show(ui, vertical, Vec2::new(vertical_width, height), colors);
                 });
             });
         } else {
             ui.vertical(|ui| {
-                Self::label(ui, "Horizontal");
+                Self::label(ui, "Horizontal", colors);
 
-                ui.add_space(6.0);
+                ui.add_space(Spacing::XS);
 
-                CanvasPreview::show(ui, horizontal, Vec2::new(available.x, preview_height));
+                CanvasPreview::show(
+                    ui,
+                    horizontal,
+                    Vec2::new(available.x, preview_height),
+                    colors,
+                );
             });
         }
     }
 
-    fn label(ui: &mut Ui, title: &str) {
+    fn label(ui: &mut Ui, title: &str, colors: &ThemeColors) {
         ui.label(
             RichText::new(title)
-                .size(13.0)
+                .size(Typography::BODY)
                 .strong()
-                .color(Color32::from_rgb(175, 177, 194)),
+                .color(colors.text_secondary),
         );
     }
 }

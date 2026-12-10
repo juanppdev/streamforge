@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use eframe::{App, CreationContext, Frame};
 
-use egui::{CentralPanel, Context, TopBottomPanel, Visuals};
+use egui::{CentralPanel, Context, TopBottomPanel};
 
 use streamforge_core::{Result, StreamForgeError};
 
@@ -13,6 +13,7 @@ use streamforge_renderer::{Canvas, GpuInfo};
 use crate::{
     panels::{HeaderPanel, PreviewPanel, StatusBar},
     performance::PerformanceMonitor,
+    theme::{Spacing, ThemeManager},
 };
 
 pub struct StreamForgeApp {
@@ -21,20 +22,19 @@ pub struct StreamForgeApp {
     gpu_info: GpuInfo,
 
     horizontal_canvas: Canvas,
+
     vertical_canvas: Canvas,
 
     performance: PerformanceMonitor,
 
     low_power_mode: bool,
+
+    theme_manager: ThemeManager,
 }
 
 impl StreamForgeApp {
     pub fn new(cc: &CreationContext<'_>) -> Result<Self> {
-        cc.egui_ctx.set_visuals(Visuals::dark());
-
-        cc.egui_ctx.style_mut(|style| {
-            style.animation_time = 0.0;
-        });
+        let theme_manager = ThemeManager::new(&cc.egui_ctx);
 
         let render_state = cc.wgpu_render_state.as_ref().ok_or_else(|| {
             StreamForgeError::Rendering("WGPU render state is unavailable".into())
@@ -74,11 +74,14 @@ impl StreamForgeApp {
             gpu_info,
 
             horizontal_canvas,
+
             vertical_canvas,
 
             performance: PerformanceMonitor::new(),
 
             low_power_mode: false,
+
+            theme_manager,
         })
     }
 
@@ -91,46 +94,71 @@ impl StreamForgeApp {
     }
 
     fn render_header(&mut self, ctx: &Context) {
-        TopBottomPanel::top("main_header")
-            .exact_height(48.0)
-            .show(ctx, |ui| {
-                ui.add_space(8.0);
+        let mut theme_settings = self.theme_manager.settings();
 
+        let colors = *self.theme_manager.colors();
+
+        TopBottomPanel::top("main_header")
+            .exact_height(Spacing::HEADER_HEIGHT)
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.surface)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
+            .show(ctx, |ui| {
                 HeaderPanel::show(
                     ui,
                     &mut self.vertical_canvas.enabled,
                     &mut self.low_power_mode,
+                    &mut theme_settings,
+                    &colors,
                 );
             });
+
+        self.theme_manager.set_settings(ctx, theme_settings);
     }
 
     fn render_status_bar(&self, ctx: &Context) {
-        TopBottomPanel::bottom("status_bar")
-            .exact_height(28.0)
-            .show(ctx, |ui| {
-                ui.add_space(4.0);
+        let colors = self.theme_manager.colors();
 
+        TopBottomPanel::bottom("status_bar")
+            .exact_height(Spacing::STATUS_BAR_HEIGHT)
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.surface)
+                    .inner_margin(egui::Margin::symmetric(12, 4)),
+            )
+            .show(ctx, |ui| {
                 StatusBar::show(
                     ui,
                     self.performance.stats(),
                     &self.gpu_info,
                     self.low_power_mode,
+                    colors,
                 );
             });
     }
 
     fn render_preview(&self, ctx: &Context) {
-        CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(12.0);
+        let colors = self.theme_manager.colors();
 
-            PreviewPanel::show(ui, &self.horizontal_canvas, &self.vertical_canvas);
-        });
+        CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.background)
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .show(ctx, |ui| {
+                PreviewPanel::show(ui, &self.horizontal_canvas, &self.vertical_canvas, colors);
+            });
     }
 }
 
 impl App for StreamForgeApp {
     fn update(&mut self, ctx: &Context, _frame: &mut Frame) {
         self.performance.update();
+
+        self.theme_manager.sync_system_theme(ctx);
 
         self.render_header(ctx);
 

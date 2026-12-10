@@ -1,11 +1,13 @@
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use streamforge_renderer::Canvas;
+
+use crate::theme::{ThemeColors, Typography};
 
 pub struct CanvasPreview;
 
 impl CanvasPreview {
-    pub fn show(ui: &mut Ui, canvas: &Canvas, available_size: Vec2) {
+    pub fn show(ui: &mut Ui, canvas: &Canvas, available_size: Vec2, colors: &ThemeColors) {
         let (width, height) = canvas.fit_size(available_size.x, available_size.y);
 
         let size = Vec2::new(width, height);
@@ -18,14 +20,14 @@ impl CanvasPreview {
 
         let painter = ui.painter_at(rect);
 
-        painter.rect_filled(rect, 6.0, Color32::from_rgb(12, 14, 21));
+        painter.rect_filled(rect, 6.0, colors.canvas);
 
-        Self::draw_grid(ui, rect);
+        Self::draw_grid(ui, rect, colors);
 
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.0, Color32::from_rgb(45, 48, 62)),
+            Stroke::new(1.0, colors.border),
             StrokeKind::Inside,
         );
 
@@ -35,33 +37,31 @@ impl CanvasPreview {
             center - Vec2::new(0.0, 20.0),
             Align2::CENTER_CENTER,
             &canvas.name,
-            FontId::proportional(22.0),
-            Color32::from_rgb(180, 184, 201),
+            FontId::proportional(Typography::HEADING),
+            colors.text_secondary,
         );
 
         painter.text(
             center + Vec2::new(0.0, 8.0),
             Align2::CENTER_CENTER,
             canvas.resolution_label(),
-            FontId::monospace(13.0),
-            Color32::from_rgb(115, 120, 142),
+            FontId::monospace(Typography::MONOSPACE),
+            colors.text_muted,
         );
 
         painter.text(
             center + Vec2::new(0.0, 32.0),
             Align2::CENTER_CENTER,
             "No active sources",
-            FontId::proportional(12.0),
-            Color32::from_rgb(92, 96, 116),
+            FontId::proportional(Typography::SMALL),
+            colors.text_muted,
         );
     }
 
-    fn draw_grid(ui: &Ui, rect: Rect) {
+    fn draw_grid(ui: &Ui, rect: Rect, colors: &ThemeColors) {
         let painter = ui.painter_at(rect);
 
-        let grid_color = Color32::from_rgb(22, 25, 35);
-
-        let stroke = Stroke::new(1.0, grid_color);
+        let stroke = Stroke::new(1.0, colors.canvas_grid);
 
         let grid_size = 32.0;
 

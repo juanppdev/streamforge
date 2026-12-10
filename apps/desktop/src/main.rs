@@ -2,6 +2,7 @@ mod app;
 mod components;
 mod panels;
 mod performance;
+mod theme;
 mod window;
 
 use anyhow::Result;
