@@ -34,6 +34,8 @@ struct Editor {
     gesture: Option<Gesture>,
     undo: Vec<Change>,
     redo: Vec<Change>,
+    clipboard: Option<Source>,
+    vertical: bool,
 }
 fn key() -> egui::Id {
     egui::Id::new("scene_editor_b6")
@@ -220,13 +222,180 @@ fn history_step(e: &mut Editor, state: &mut StudioState, undo: bool) -> bool {
     }
     true
 }
+fn selected(state: &StudioState) -> Option<Source> {
+    state
+        .active_scene()?
+        .sources
+        .iter()
+        .find(|s| Some(s.id) == state.selected_source)
+        .cloned()
+}
+fn paste(state: &mut StudioState, mut source: Source) {
+    if state.active_scene().is_none() {
+        return;
+    }
+    state.add_source(source.kind);
+    if let Some(id) = state.selected_source {
+        source.id = id;
+        source.name = format!("{} Copy", source.name);
+        source.locked = false;
+        if let Some(dst) = state
+            .active_scene_mut()
+            .and_then(|sc| sc.sources.iter_mut().find(|s| s.id == id))
+        {
+            *dst = source;
+        }
+    }
+}
+fn record(e: &mut Editor, state: &mut StudioState, after: SourceTransform) {
+    if let (Some(scene), Some(s)) = (state.selected_scene, selected(state)) {
+        let c = Change {
+            scene,
+            source: s.id,
+            vertical: e.vertical,
+            before: transform(&s, e.vertical),
+            after,
+        };
+        if c.before != c.after && apply(state, &c, false) {
+            e.undo.push(c);
+            if e.undo.len() > 100 {
+                e.undo.remove(0);
+            }
+            e.redo.clear();
+        }
+    }
+}
+fn duplicate_scene(state: &mut StudioState) {
+    if let Some(sc) = state.active_scene().cloned() {
+        state.add_scene(format!("{} Copy", sc.name));
+        for source in sc.sources.into_iter().rev() {
+            let name = source.name.clone();
+            let locked = source.locked;
+            paste(state, source);
+            if let Some(id) = state.selected_source {
+                if let Some(dst) = state
+                    .active_scene_mut()
+                    .and_then(|sc| sc.sources.iter_mut().find(|s| s.id == id))
+                {
+                    dst.name = name;
+                    dst.locked = locked;
+                }
+            }
+        }
+    }
+}
+fn actions(ui: &mut Ui, e: &mut Editor, state: &mut StudioState) {
+    let source = selected(state);
+    let editable = source.as_ref().is_some_and(|s| !s.locked);
+    if ui
+        .add_enabled(source.is_some(), egui::Button::new("Copy source"))
+        .clicked()
+    {
+        e.clipboard = source.clone();
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            e.clipboard.is_some() && state.active_scene().is_some(),
+            egui::Button::new("Paste source"),
+        )
+        .clicked()
+    {
+        if let Some(s) = e.clipboard.clone() {
+            paste(state, s);
+        }
+        ui.close();
+    }
+    if ui
+        .add_enabled(source.is_some(), egui::Button::new("Duplicate source"))
+        .clicked()
+    {
+        if let Some(s) = source.clone() {
+            paste(state, s);
+        }
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            state.active_scene().is_some(),
+            egui::Button::new("Duplicate scene"),
+        )
+        .clicked()
+    {
+        duplicate_scene(state);
+        ui.close();
+    }
+    if ui
+        .add_enabled(editable, egui::Button::new("Reset transform"))
+        .clicked()
+    {
+        record(e, state, SourceTransform::default());
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            editable,
+            egui::Button::new("Copy other canvas transform here"),
+        )
+        .clicked()
+    {
+        if let Some(s) = source.as_ref() {
+            record(e, state, transform(s, !e.vertical));
+        }
+        ui.close();
+    }
+}
+fn keyboard(ui: &Ui, e: &mut Editor, state: &mut StudioState) {
+    if ui.ctx().wants_keyboard_input() {
+        return;
+    }
+    let (undo, redo, delta, shift) = ui.input(|i| {
+        let m = i.modifiers;
+        let key = |k| i.key_pressed(k);
+        (
+            m.command && !m.shift && key(egui::Key::Z),
+            m.command && (key(egui::Key::Y) || (m.shift && key(egui::Key::Z))),
+            egui::vec2(
+                (key(egui::Key::ArrowRight) as i32 - key(egui::Key::ArrowLeft) as i32) as f32,
+                (key(egui::Key::ArrowDown) as i32 - key(egui::Key::ArrowUp) as i32) as f32,
+            ),
+            m.shift,
+        )
+    });
+    if undo {
+        history_step(e, state, true);
+    } else if redo {
+        history_step(e, state, false);
+    } else if delta != Vec2::ZERO {
+        if let Some(s) = selected(state).filter(|s| !s.locked) {
+            let mut t = transform(&s, e.vertical);
+            let (w, h) = if e.vertical {
+                (state.video.vertical_width, state.video.vertical_height)
+            } else {
+                (state.video.horizontal_width, state.video.horizontal_height)
+            };
+            let step = if shift { 10. } else { 1. };
+            t.x += delta.x * step / w.max(1) as f32;
+            t.y += delta.y * step / h.max(1) as f32;
+            record(e, state, t);
+        }
+    }
+}
 pub fn toolbar(ui: &mut Ui, state: &mut StudioState) {
     let mut e = ui
         .ctx()
         .data(|d| d.get_temp::<Editor>(key()))
         .unwrap_or_default();
     let busy = e.gesture.is_some() || crate::panels::sources::live_draft(ui.ctx(), state).is_some();
+    if !busy {
+        keyboard(ui, &mut e, state);
+    }
     ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut e.vertical, false, "Horizontal");
+        ui.selectable_value(&mut e.vertical, true, "Vertical");
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.menu_button("Source actions", |ui| actions(ui, &mut e, state));
+        });
         if ui
             .add_enabled(
                 !busy && !e.undo.is_empty(),
@@ -330,8 +499,27 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                 }
             }
             state.selected_source = id;
+            e.vertical = v;
             ctx.request_repaint();
         }
+    }
+    if !busy && e.gesture.is_none() {
+        if response.secondary_clicked() {
+            if let Some(p) = pointer {
+                state.selected_source = state
+                    .active_scene()
+                    .and_then(|sc| {
+                        sc.sources
+                            .iter()
+                            .find(|s| eligible(s, v) && hit(r, transform(s, v), p))
+                    })
+                    .map(|s| s.id);
+                e.vertical = v;
+            }
+        }
+        response.context_menu(|ui| {
+            actions(ui, &mut e, state);
+        });
     }
     let mut commit = None;
     if let Some(g) = e.gesture.as_mut().filter(|g| g.vertical == v) {
@@ -340,13 +528,46 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
             ctx.request_repaint();
         } else {
             if let Some(p) = pointer {
-                let next = calculate(
+                let mut next = calculate(
                     g,
                     r,
                     p,
                     ctx.input(|i| i.modifiers.shift),
                     !ctx.input(|i| i.modifiers.alt),
                 );
+                if g.mode == Mode::Move
+                    && !ctx.input(|i| i.modifiers.alt)
+                    && next.rotation.abs() < 0.001
+                {
+                    if let Some(sc) = state.active_scene() {
+                        for other in sc
+                            .sources
+                            .iter()
+                            .filter(|s| s.id != g.source && eligible(s, v))
+                        {
+                            let t = transform(other, v);
+                            if t.rotation.abs() < 0.001 {
+                                for (value, size, a, b, pixels) in [
+                                    (&mut next.x, next.width, t.x, t.width, r.width()),
+                                    (&mut next.y, next.height, t.y, t.height, r.height()),
+                                ] {
+                                    let mut best = 7.;
+                                    let mut target = *value;
+                                    for edge in [a, a + b / 2., a + b] {
+                                        for offset in [0., size / 2., size] {
+                                            let d = (edge - offset - *value).abs() * pixels;
+                                            if d < best {
+                                                best = d;
+                                                target = edge - offset;
+                                            }
+                                        }
+                                    }
+                                    *value = target;
+                                }
+                            }
+                        }
+                    }
+                }
                 if next != g.preview {
                     g.preview = next;
                     ctx.request_repaint();
