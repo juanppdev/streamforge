@@ -2,14 +2,19 @@ use eframe::{NativeOptions, Renderer};
 
 use egui::ViewportBuilder;
 
-pub fn create_window_options() -> NativeOptions {
+use crate::persistence::WindowSettings;
+
+pub fn create_window_options(settings: &WindowSettings) -> NativeOptions {
+    let viewport = ViewportBuilder::default()
+        .with_title("StreamForge Studio")
+        .with_inner_size([settings.width, settings.height])
+        .with_min_inner_size([1000.0, 650.0])
+        .with_maximized(settings.maximized)
+        .with_resizable(true)
+        .with_decorations(true);
+
     NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("StreamForge Studio")
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([1000.0, 650.0])
-            .with_resizable(true)
-            .with_decorations(true),
+        viewport,
 
         renderer: Renderer::Wgpu,
 

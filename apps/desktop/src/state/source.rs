@@ -1,4 +1,5 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     DisplayCapture,
     WindowCapture,
@@ -13,6 +14,8 @@ pub enum SourceKind {
     Color,
     AudioInput,
 }
+
+use serde::{Deserialize, Serialize};
 
 impl SourceKind {
     pub const ALL: [Self; 12] = [
@@ -48,7 +51,7 @@ impl SourceKind {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SourceTransform {
     pub x: f32,
     pub y: f32,
@@ -71,7 +74,7 @@ impl Default for SourceTransform {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
     pub id: u64,
     pub name: String,

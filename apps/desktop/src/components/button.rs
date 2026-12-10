@@ -25,7 +25,7 @@ impl ForgeButton {
             ButtonVariant::Secondary => (
                 colors.elevated,
                 colors.text,
-                Stroke::new(1.0, colors.border),
+                Stroke::new(1.0_f32, colors.border),
             ),
 
             ButtonVariant::Danger => (colors.danger, contrasting_text(colors.danger), Stroke::NONE),

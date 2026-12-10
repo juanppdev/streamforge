@@ -3,10 +3,15 @@ mod components;
 mod layout;
 mod panels;
 mod performance;
+mod persistence;
 mod screens;
 mod state;
 mod theme;
 mod window;
+
+use streamforge_settings::{AppPaths, LoadSource, SettingsStore};
+
+use crate::persistence::SettingsSnapshot;
 
 use anyhow::Result;
 
@@ -25,12 +30,45 @@ fn main() -> Result<()> {
         "System information"
     );
 
-    let options = window::create_window_options();
+    let paths = AppPaths::discover()?;
+
+    paths.ensure_directories()?;
+
+    tracing::info!(
+        path = %paths.config_dir.display(),
+        "Configuration directory"
+    );
+
+    let store = SettingsStore::new(paths.settings_file.clone(), paths.backup_file.clone());
+
+    let loaded = store.load::<SettingsSnapshot>()?;
+
+    let source = loaded.source;
+
+    let mut snapshot = loaded.data;
+
+    snapshot.normalize();
+
+    match source {
+        LoadSource::Primary => {
+            tracing::info!("Configuration loaded");
+        }
+
+        LoadSource::Backup => {
+            tracing::warn!("Configuration recovered from backup");
+        }
+
+        LoadSource::Default => {
+            tracing::info!("Using default configuration");
+        }
+    }
+
+    let options = window::create_window_options(&snapshot.window);
 
     eframe::run_native(
         "StreamForge Studio",
         options,
-        Box::new(|cc| Ok(Box::new(StreamForgeApp::new(cc)?))),
+        Box::new(move |cc| Ok(Box::new(StreamForgeApp::new(cc, snapshot, store, source)?))),
     )
     .map_err(|error| anyhow::anyhow!("Failed to start StreamForge: {error}"))?;
 

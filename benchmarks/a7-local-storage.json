@@ -1,0 +1,47 @@
+{
+  "phase": "A.7",
+  "name": "Local Storage and AutoSave",
+  "version": "0.1.0",
+  "date": "2026-12-10",
+  "build": "release",
+  "gpu": "AMD Radeon(TM) Graphics",
+  "backend": "Dx12",
+  "conditions": {
+    "idle": true,
+    "warmup_seconds": 30,
+    "mouse_interaction": false,
+    "streaming": false,
+    "recording": false
+  },
+  "normal_mode": {
+    "ram_mib": 301.4,
+    "cpu_percent": 0.2,
+    "ui_hz": 12
+  },
+  "low_power_mode": {
+    "ram_mib": 301.3,
+    "cpu_percent": 0.1,
+    "ui_hz": 4
+  },
+  "comparison_a6": {
+    "normal_ram_difference_mib": 0.9,
+    "low_power_ram_difference_mib": 0.6,
+    "normal_cpu_difference_pp": -0.1,
+    "low_power_cpu_difference_pp": -0.2,
+    "normal_ui_hz_difference": 0,
+    "low_power_ui_hz_difference": 0
+  },
+  "functional_tests": {
+    "confirmed": 0,
+    "total": 13,
+    "status": "pending"
+  },
+  "benchmark_status": "passed",
+  "phase_status": "pending_functional_validation",
+  "pending_optimizations": [
+    "Reduce idle memory usage",
+    "Optimize repaint frequency during mouse interaction",
+    "Measure autosave disk write latency",
+    "Validate macOS compatibility"
+  ]
+}

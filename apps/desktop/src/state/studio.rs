@@ -8,7 +8,10 @@ use super::{
     source::{Source, SourceKind},
 };
 
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VideoSettings {
     pub horizontal_width: u32,
     pub horizontal_height: u32,
@@ -35,12 +38,16 @@ impl Default for VideoSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
+    #[default]
     Idle,
+
     Requested,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StudioState {
     pub scenes: Vec<Scene>,
 
@@ -48,17 +55,25 @@ pub struct StudioState {
     pub selected_source: Option<u64>,
 
     pub audio_channels: Vec<AudioChannel>,
+
     pub destinations: Vec<Destination>,
 
     pub chat: ChatState,
+
     pub video: VideoSettings,
 
     pub show_chat: bool,
+
+    #[serde(skip)]
     pub show_settings: bool,
 
+    #[serde(skip)]
     pub streaming: SessionStatus,
+
+    #[serde(skip)]
     pub recording: SessionStatus,
 
+    #[serde(skip)]
     pub notification: Option<String>,
 
     next_id: u64,

@@ -1,6 +1,8 @@
 use super::source::Source;
 
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scene {
     pub id: u64,
     pub name: String,

@@ -46,7 +46,7 @@ impl MultichatPanel {
                 }
 
                 for message in &chat.messages {
-                    if !chat.is_visible(message) {
+                    if !chat.is_visible(message.platform) {
                         continue;
                     }
 

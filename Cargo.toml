@@ -63,6 +63,13 @@ wgpu = "25"
 # System monitoring
 sysinfo = "0.36"
 
+directories = "6"
+tempfile = "3"
+keyring = { version = "3", default-features = false, features = [
+    "windows-native",
+    "apple-native"
+] }
+
 [profile.dev]
 opt-level = 0
 

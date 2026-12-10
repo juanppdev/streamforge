@@ -11,9 +11,12 @@ pub use icons::{Icon, IconPainter};
 pub use spacing::Spacing;
 pub use typography::Typography;
 
+use serde::{Deserialize, Serialize};
+
 use egui::Context;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ThemeSettings {
     pub mode: ThemeMode,
     pub accent: AccentColor,

@@ -1,14 +1,12 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+pub mod credentials;
+pub mod error;
+pub mod paths;
+pub mod store;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub use credentials::CredentialStore;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use error::{Result, SettingsError};
+
+pub use paths::AppPaths;
+
+pub use store::{CURRENT_SCHEMA_VERSION, LoadResult, LoadSource, SettingsStore};
