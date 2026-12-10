@@ -1,5 +1,6 @@
 mod app;
 mod components;
+mod layout;
 mod panels;
 mod performance;
 mod screens;

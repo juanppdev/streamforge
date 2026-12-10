@@ -10,6 +10,8 @@ use streamforge_engine::{EngineConfig, StreamForgeEngine};
 
 use streamforge_renderer::{Canvas, GpuInfo};
 
+use crate::layout::LayoutState;
+
 use crate::{
     panels::StudioPanel,
     panels::{HeaderPanel, PreviewPanel, StatusBar},
@@ -35,6 +37,8 @@ pub struct StreamForgeApp {
     theme_manager: ThemeManager,
 
     studio: StudioState,
+
+    layout: LayoutState,
 }
 
 impl StreamForgeApp {
@@ -89,6 +93,8 @@ impl StreamForgeApp {
             theme_manager,
 
             studio: StudioState::default(),
+
+            layout: LayoutState::default(),
         })
     }
 
@@ -159,6 +165,7 @@ impl StreamForgeApp {
                 StudioPanel::show(
                     ui,
                     &mut self.studio,
+                    &mut self.layout,
                     &self.horizontal_canvas,
                     &self.vertical_canvas,
                     &colors,

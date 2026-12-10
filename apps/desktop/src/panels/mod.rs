@@ -19,3 +19,7 @@ pub use scenes::ScenesPanel;
 pub use sources::SourcesPanel;
 pub use status_bar::StatusBar;
 pub use studio::StudioPanel;
+
+pub mod layout_toolbar;
+
+pub use layout_toolbar::LayoutToolbar;

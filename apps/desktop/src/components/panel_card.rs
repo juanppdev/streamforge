@@ -1,4 +1,6 @@
-use egui::{CornerRadius, Frame, InnerResponse, Margin, RichText, Stroke, Ui, Vec2};
+use egui::{
+    CornerRadius, Frame, InnerResponse, Layout, Margin, Rect, RichText, Stroke, Ui, UiBuilder, Vec2,
+};
 
 use crate::theme::{Spacing, ThemeColors, Typography};
 
@@ -18,7 +20,7 @@ impl PanelCard {
             .fill(colors.surface)
             .stroke(Stroke::new(1.0, colors.border))
             .corner_radius(CornerRadius::same(Spacing::RADIUS_MEDIUM))
-            .inner_margin(Margin::same(padding as i8))
+            .inner_margin(Margin::same(8))
             .show(ui, |ui| {
                 let inner_size = Vec2::new(
                     (size.x - padding * 2.0 - 2.0).max(0.0),
@@ -39,5 +41,30 @@ impl PanelCard {
 
                 content(ui)
             })
+    }
+
+    pub fn show_at(
+        ui: &mut Ui,
+        title: &str,
+        rect: Rect,
+        colors: &ThemeColors,
+        content: impl FnOnce(&mut Ui),
+    ) {
+        let clip_rect = ui.clip_rect().intersect(rect);
+
+        if !clip_rect.is_positive() {
+            return;
+        }
+
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(title)
+                .max_rect(rect)
+                .layout(Layout::top_down(egui::Align::Min)),
+        );
+
+        child.set_clip_rect(clip_rect);
+
+        Self::show(&mut child, title, rect.size(), colors, content);
     }
 }
