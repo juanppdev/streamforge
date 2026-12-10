@@ -9,9 +9,22 @@ name = "streamforge"
 path = "src/main.rs"
 
 [dependencies]
+
+# Internal crates
 streamforge-core.workspace = true
 streamforge-engine.workspace = true
+streamforge-renderer.workspace = true
 
+# UI
+eframe.workspace = true
+egui.workspace = true
+
+# Monitoring
+sysinfo.workspace = true
+
+# Error handling
 anyhow.workspace = true
+
+# Logging
 tracing.workspace = true
 tracing-subscriber.workspace = true

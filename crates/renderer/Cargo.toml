@@ -5,3 +5,7 @@ edition.workspace = true
 authors.workspace = true
 
 [dependencies]
+streamforge-core.workspace = true
+
+wgpu.workspace = true
+tracing.workspace = true
