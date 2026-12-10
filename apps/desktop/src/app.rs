@@ -11,8 +11,11 @@ use streamforge_engine::{EngineConfig, StreamForgeEngine};
 use streamforge_renderer::{Canvas, GpuInfo};
 
 use crate::{
+    panels::StudioPanel,
     panels::{HeaderPanel, PreviewPanel, StatusBar},
     performance::PerformanceMonitor,
+    screens::SettingsScreen,
+    state::StudioState,
     theme::{Spacing, ThemeManager},
 };
 
@@ -30,6 +33,8 @@ pub struct StreamForgeApp {
     low_power_mode: bool,
 
     theme_manager: ThemeManager,
+
+    studio: StudioState,
 }
 
 impl StreamForgeApp {
@@ -82,6 +87,8 @@ impl StreamForgeApp {
             low_power_mode: false,
 
             theme_manager,
+
+            studio: StudioState::default(),
         })
     }
 
@@ -139,18 +146,34 @@ impl StreamForgeApp {
             });
     }
 
-    fn render_preview(&self, ctx: &Context) {
-        let colors = self.theme_manager.colors();
+    fn render_studio(&mut self, ctx: &Context) {
+        let colors = *self.theme_manager.colors();
 
         CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(colors.background)
-                    .inner_margin(egui::Margin::same(12)),
+                    .inner_margin(egui::Margin::same(8)),
             )
             .show(ctx, |ui| {
-                PreviewPanel::show(ui, &self.horizontal_canvas, &self.vertical_canvas, colors);
+                StudioPanel::show(
+                    ui,
+                    &mut self.studio,
+                    &self.horizontal_canvas,
+                    &self.vertical_canvas,
+                    &colors,
+                );
             });
+    }
+
+    fn sync_video_settings(&mut self) {
+        self.horizontal_canvas.resolution.width = self.studio.video.horizontal_width;
+
+        self.horizontal_canvas.resolution.height = self.studio.video.horizontal_height;
+
+        self.vertical_canvas.resolution.width = self.studio.video.vertical_width;
+
+        self.vertical_canvas.resolution.height = self.studio.video.vertical_height;
     }
 }
 
@@ -164,7 +187,11 @@ impl App for StreamForgeApp {
 
         self.render_status_bar(ctx);
 
-        self.render_preview(ctx);
+        self.sync_video_settings();
+
+        self.render_studio(ctx);
+
+        SettingsScreen::show(ctx, &mut self.studio);
 
         ctx.request_repaint_after(self.repaint_interval());
     }

@@ -2,6 +2,8 @@ mod app;
 mod components;
 mod panels;
 mod performance;
+mod screens;
+mod state;
 mod theme;
 mod window;
 
