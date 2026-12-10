@@ -1,7 +1,7 @@
 name: Windows Release
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
 permissions:
   contents: read
 jobs:
@@ -22,11 +22,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'metadata failed' }
           $v = ($m | ConvertFrom-Json).packages | Where-Object name -eq 'streamforge-desktop' | Select-Object -ExpandProperty version
           if ($env:GITHUB_REF_NAME -cne "v$v") { throw 'Tag/version mismatch' }
-      - name: Install Inno Setup
-        run: choco install innosetup --version=6.4.3 -y --no-progress
+      - name: Setup Inno Setup
+        shell: pwsh
+        run: |
+          $paths = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+
+          $iscc = $paths |
+              Where-Object { Test-Path $_ } |
+              Select-Object -First 1
+
+          if (-not $iscc) {
+              Write-Host "Installing Inno Setup..."
+
+              choco install innosetup -y --no-progress
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Inno Setup installation failed."
+              }
+
+              $iscc = $paths |
+                  Where-Object { Test-Path $_ } |
+                  Select-Object -First 1
+          }
+
+          if (-not $iscc) {
+              throw "ISCC.exe not found."
+          }
+
+          Write-Host "Inno Setup found: $iscc"
+
+          "INNO_SETUP_COMPILER=$iscc" |
+              Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          Split-Path $iscc -Parent |
+              Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build distribution
         shell: pwsh
-        run: ./scripts/build-release.ps1
+        run: ./scripts/build-release.ps1 -Iscc "$env:INNO_SETUP_COMPILER"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
