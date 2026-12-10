@@ -2,7 +2,7 @@ use eframe::egui_wgpu;
 
 use egui::TextureId;
 
-use streamforge_core::{Result, StreamForgeError};
+use streamforge_core::{CanvasOrientation, Result, StreamForgeError};
 
 use streamforge_renderer::ForgeRenderer;
 
@@ -10,13 +10,15 @@ pub struct CanvasTextureRegistry {
     render_state: egui_wgpu::RenderState,
 
     texture_id: Option<TextureId>,
+    orientation: CanvasOrientation,
 }
 
 impl CanvasTextureRegistry {
-    pub fn new(render_state: egui_wgpu::RenderState) -> Self {
+    pub fn new(render_state: egui_wgpu::RenderState, orientation: CanvasOrientation) -> Self {
         Self {
             render_state,
             texture_id: None,
+            orientation,
         }
     }
 
@@ -27,7 +29,7 @@ impl CanvasTextureRegistry {
             ));
         }
 
-        let view = renderer.horizontal_canvas_view()?;
+        let view = renderer.canvas_view(self.orientation)?;
 
         let texture_id = self.render_state.renderer.write().register_native_texture(
             &self.render_state.device,
@@ -43,7 +45,7 @@ impl CanvasTextureRegistry {
     }
 
     pub fn replace(&mut self, renderer: &ForgeRenderer) -> Result<TextureId> {
-        let view = renderer.horizontal_canvas_view()?;
+        let view = renderer.canvas_view(self.orientation)?;
 
         let mut egui_renderer = self.render_state.renderer.write();
 

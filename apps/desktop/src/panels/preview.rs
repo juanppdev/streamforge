@@ -15,6 +15,7 @@ impl PreviewPanel {
         horizontal: &Canvas,
         vertical: &Canvas,
         horizontal_texture: Option<TextureId>,
+        vertical_texture: Option<TextureId>,
         colors: &ThemeColors,
     ) {
         let available = ui.available_size();
@@ -42,7 +43,7 @@ impl PreviewPanel {
                 ui.spacing_mut().item_spacing.x = spacing;
 
                 ui.vertical(|ui| {
-                    Self::horizontal_label(ui, horizontal, horizontal_texture.is_some(), colors);
+                    Self::canvas_label(ui, horizontal, horizontal_texture.is_some(), colors);
 
                     ui.add_space(Spacing::XS);
 
@@ -56,16 +57,16 @@ impl PreviewPanel {
                 });
 
                 ui.vertical(|ui| {
-                    Self::label(ui, "Vertical", colors);
+                    Self::canvas_label(ui, vertical, vertical_texture.is_some(), colors);
 
                     ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show(ui, vertical, Vec2::new(vertical_width, height), colors);
+                    CanvasPreview::show_with_texture(ui, vertical, Vec2::new(vertical_width, height), colors, vertical_texture);
                 });
             });
         } else {
             ui.vertical(|ui| {
-                Self::horizontal_label(ui, horizontal, horizontal_texture.is_some(), colors);
+                Self::canvas_label(ui, horizontal, horizontal_texture.is_some(), colors);
 
                 ui.add_space(Spacing::XS);
 
@@ -80,9 +81,9 @@ impl PreviewPanel {
         }
     }
 
-    fn horizontal_label(ui: &mut Ui, canvas: &Canvas, gpu_ready: bool, colors: &ThemeColors) {
+    fn canvas_label(ui: &mut Ui, canvas: &Canvas, gpu_ready: bool, colors: &ThemeColors) {
         ui.horizontal(|ui| {
-            Self::label(ui, "Horizontal", colors);
+            Self::label(ui, &canvas.name, colors);
 
             ui.label(
                 RichText::new(canvas.resolution_label())

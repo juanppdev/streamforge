@@ -21,10 +21,10 @@ pub enum RendererState {
     Error,
 }
 
-use streamforge_core::Resolution;
+use streamforge_core::{CanvasOrientation, Resolution};
 
 use crate::canvas_render::{
-    CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, HorizontalCanvasRenderer,
+    CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, CanvasRenderer, HorizontalCanvasRenderer,
 };
 
 pub struct ForgeRenderer {
@@ -43,6 +43,7 @@ pub struct ForgeRenderer {
     resource_diagnostic_report: Option<ResourceDiagnosticReport>,
 
     horizontal_canvas: Option<HorizontalCanvasRenderer>,
+    vertical_canvas: Option<CanvasRenderer>,
 }
 
 impl ForgeRenderer {
@@ -65,6 +66,7 @@ impl ForgeRenderer {
             resource_diagnostic_report: None,
 
             horizontal_canvas: None,
+            vertical_canvas: None,
         }
     }
 
@@ -211,114 +213,56 @@ impl ForgeRenderer {
         Ok(report)
     }
 
-    pub fn initialize_horizontal_canvas(&mut self, resolution: Resolution) -> Result<()> {
-        if !self.is_ready() {
-            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
-        }
-
-        if self.horizontal_canvas.is_some() {
-            return Err(StreamForgeError::Rendering(
-                "Horizontal canvas is already initialized".into(),
-            ));
-        }
-
-        let mut canvas = HorizontalCanvasRenderer::new(&mut self.resources, resolution)?;
-
+    pub fn canvas(&self, orientation: CanvasOrientation) -> Option<&CanvasRenderer> {
+        match orientation { CanvasOrientation::Horizontal => self.horizontal_canvas.as_ref(), CanvasOrientation::Vertical => self.vertical_canvas.as_ref() }
+    }
+    pub fn initialize_canvas(&mut self, orientation: CanvasOrientation, resolution: Resolution) -> Result<()> {
+        if !self.is_ready() || self.canvas(orientation).is_some() { return Err(StreamForgeError::Rendering("Canvas unavailable or already initialized".into())); }
+        let shared = self.horizontal_canvas.as_ref().or(self.vertical_canvas.as_ref()).map(CanvasRenderer::shared_pipeline);
+        let mut canvas = CanvasRenderer::new_shared(&mut self.resources, resolution, orientation, shared)?;
         match canvas.render_if_dirty(&self.resources) {
-            Ok(rendered) => {
-                if rendered {
-                    self.stats.register_submission(1);
-                }
-            }
-
-            Err(error) => {
-                let _ = canvas.release(&mut self.resources);
-
-                return Err(error);
-            }
+            Ok(true) => self.stats.register_submission(1),
+            Ok(false) => {},
+            Err(error) => { let _ = canvas.discard(&mut self.resources); return Err(error); }
         }
-
-        self.horizontal_canvas = Some(canvas);
-
-        tracing::info!(
-            width = resolution.width,
-            height = resolution.height,
-            "Horizontal GPU canvas initialized"
-        );
-
+        match orientation { CanvasOrientation::Horizontal => self.horizontal_canvas = Some(canvas), CanvasOrientation::Vertical => self.vertical_canvas = Some(canvas) }
         Ok(())
     }
-
-    pub fn horizontal_canvas(&self) -> Option<&HorizontalCanvasRenderer> {
-        self.horizontal_canvas.as_ref()
+    pub fn canvas_view(&self, orientation: CanvasOrientation) -> Result<wgpu::TextureView> {
+        self.canvas(orientation).ok_or_else(|| StreamForgeError::Rendering("Canvas not initialized".into()))?.target().create_view(&self.resources)
     }
-
-    pub fn horizontal_canvas_stats(&self) -> Option<CanvasRenderStats> {
-        self.horizontal_canvas
-            .as_ref()
-            .map(HorizontalCanvasRenderer::stats)
+    pub fn set_canvas_pattern(&mut self, orientation: CanvasOrientation, pattern: CanvasTestPattern) -> Result<()> {
+        let canvas = match orientation { CanvasOrientation::Horizontal => &mut self.horizontal_canvas, CanvasOrientation::Vertical => &mut self.vertical_canvas };
+        canvas.as_mut().ok_or_else(|| StreamForgeError::Rendering("Canvas not initialized".into()))?.set_pattern(pattern); Ok(())
     }
-
-    pub fn horizontal_canvas_view(&self) -> Result<wgpu::TextureView> {
-        let canvas = self.horizontal_canvas.as_ref().ok_or_else(|| {
-            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
-        })?;
-
-        canvas.target().create_view(&self.resources)
+    pub fn invalidate_canvas(&mut self, orientation: CanvasOrientation) {
+        let canvas = match orientation { CanvasOrientation::Horizontal => &mut self.horizontal_canvas, CanvasOrientation::Vertical => &mut self.vertical_canvas };
+        if let Some(canvas) = canvas { canvas.invalidate(); }
     }
-
-    pub fn set_horizontal_canvas_pattern(&mut self, pattern: CanvasTestPattern) -> Result<()> {
-        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
-            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
-        })?;
-
-        canvas.set_pattern(pattern);
-
-        Ok(())
+    pub fn render_canvas(&mut self, orientation: CanvasOrientation) -> Result<bool> {
+        if !self.is_ready() { return Err(StreamForgeError::Rendering("Renderer not ready".into())); }
+        let canvas = match orientation { CanvasOrientation::Horizontal => &mut self.horizontal_canvas, CanvasOrientation::Vertical => &mut self.vertical_canvas };
+        let rendered = canvas.as_mut().ok_or_else(|| StreamForgeError::Rendering("Canvas not initialized".into()))?.render_if_dirty(&self.resources)?;
+        if rendered { self.stats.register_submission(1); } Ok(rendered)
     }
-
-    pub fn invalidate_horizontal_canvas(&mut self) {
-        if let Some(canvas) = self.horizontal_canvas.as_mut() {
-            canvas.invalidate();
-        }
+    pub fn resize_canvas(&mut self, orientation: CanvasOrientation, resolution: Resolution) -> Result<Option<CanvasRenderTarget>> {
+        if !self.is_ready() { return Err(StreamForgeError::Rendering("Renderer not ready".into())); }
+        let canvas = match orientation { CanvasOrientation::Horizontal => &mut self.horizontal_canvas, CanvasOrientation::Vertical => &mut self.vertical_canvas };
+        let previous = canvas.as_mut().ok_or_else(|| StreamForgeError::Rendering("Canvas not initialized".into()))?.resize(&mut self.resources, resolution)?;
+        if previous.is_some() { self.stats.register_submission(1); } Ok(previous)
     }
-
-    pub fn render_horizontal_canvas(&mut self) -> Result<bool> {
-        if !self.is_ready() {
-            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
-        }
-
-        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
-            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
-        })?;
-
-        let rendered = canvas.render_if_dirty(&self.resources)?;
-
-        if rendered {
-            self.stats.register_submission(1);
-        }
-
-        Ok(rendered)
+    pub fn take_canvas(&mut self, orientation: CanvasOrientation) -> Option<CanvasRenderer> {
+        match orientation { CanvasOrientation::Horizontal => self.horizontal_canvas.take(), CanvasOrientation::Vertical => self.vertical_canvas.take() }
     }
-
-    pub fn resize_horizontal_canvas(
-        &mut self,
-        resolution: Resolution,
-    ) -> Result<Option<CanvasRenderTarget>> {
-        if !self.is_ready() {
-            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
-        }
-
-        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
-            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
-        })?;
-
-        let previous = canvas.resize(&mut self.resources, resolution)?;
-        if previous.is_some() {
-            self.stats.register_submission(1);
-        }
-        Ok(previous)
-    }
+    pub fn release_retired_canvas(&mut self, canvas: CanvasRenderer) -> Result<()> { canvas.release(&mut self.resources) }
+    pub fn initialize_horizontal_canvas(&mut self, resolution: Resolution) -> Result<()> { self.initialize_canvas(CanvasOrientation::Horizontal, resolution) }
+    pub fn horizontal_canvas(&self) -> Option<&HorizontalCanvasRenderer> { self.canvas(CanvasOrientation::Horizontal) }
+    pub fn horizontal_canvas_stats(&self) -> Option<CanvasRenderStats> { self.horizontal_canvas().map(CanvasRenderer::stats) }
+    pub fn horizontal_canvas_view(&self) -> Result<wgpu::TextureView> { self.canvas_view(CanvasOrientation::Horizontal) }
+    pub fn set_horizontal_canvas_pattern(&mut self, pattern: CanvasTestPattern) -> Result<()> { self.set_canvas_pattern(CanvasOrientation::Horizontal, pattern) }
+    pub fn invalidate_horizontal_canvas(&mut self) { self.invalidate_canvas(CanvasOrientation::Horizontal); }
+    pub fn render_horizontal_canvas(&mut self) -> Result<bool> { self.render_canvas(CanvasOrientation::Horizontal) }
+    pub fn resize_horizontal_canvas(&mut self, resolution: Resolution) -> Result<Option<CanvasRenderTarget>> { self.resize_canvas(CanvasOrientation::Horizontal, resolution) }
 
     pub fn release_canvas_target(&mut self, target: CanvasRenderTarget) -> Result<()> {
         target.release(&mut self.resources)

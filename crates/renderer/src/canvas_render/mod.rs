@@ -4,7 +4,7 @@ pub mod pipeline;
 pub mod stats;
 pub mod target;
 
-pub use horizontal::HorizontalCanvasRenderer;
+pub use horizontal::{CanvasRenderer, HorizontalCanvasRenderer};
 
 pub use pattern::{CanvasTestPattern, CanvasUniforms};
 

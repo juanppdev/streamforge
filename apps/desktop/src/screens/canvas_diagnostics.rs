@@ -1,15 +1,22 @@
 use egui::{Color32, ComboBox, Grid, RichText, Ui};
 
+use streamforge_core::CanvasOrientation;
 use streamforge_renderer::{CanvasTestPattern, ForgeRenderer};
 
 pub struct CanvasDiagnosticsScreen;
 
 impl CanvasDiagnosticsScreen {
     pub fn show(ui: &mut Ui, renderer: &mut ForgeRenderer) {
-        ui.heading("Horizontal Canvas");
+        for (orientation, title) in [(CanvasOrientation::Horizontal, "Horizontal Canvas"), (CanvasOrientation::Vertical, "Vertical Canvas")] {
+            ui.push_id(title, |ui| Self::show_canvas(ui, renderer, orientation, title));
+            ui.separator();
+        }
+    }
+    fn show_canvas(ui: &mut Ui, renderer: &mut ForgeRenderer, orientation: CanvasOrientation, title: &str) {
+        ui.heading(title);
 
-        let Some(canvas) = renderer.horizontal_canvas() else {
-            ui.colored_label(Color32::RED, "Canvas is not initialized");
+        let Some(canvas) = renderer.canvas(orientation) else {
+            ui.label("Canvas inactive");
 
             return;
         };
@@ -128,7 +135,7 @@ impl CanvasDiagnosticsScreen {
             });
 
         if pattern != previous_pattern {
-            match renderer.set_horizontal_canvas_pattern(pattern) {
+            match renderer.set_canvas_pattern(orientation, pattern) {
                 Ok(()) => {
                     ui.ctx().request_repaint();
                 }
@@ -145,7 +152,7 @@ impl CanvasDiagnosticsScreen {
         ui.add_space(8.0);
 
         if ui.button("Force Render").clicked() {
-            renderer.invalidate_horizontal_canvas();
+            renderer.invalidate_canvas(orientation);
 
             ui.ctx().request_repaint();
         }

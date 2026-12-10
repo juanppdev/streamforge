@@ -27,5 +27,5 @@ pub use resources::{
 
 pub use canvas_render::{
     CanvasPipeline, CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, CanvasUniforms,
-    HorizontalCanvasRenderer,
+    CanvasRenderer, HorizontalCanvasRenderer,
 };
