@@ -86,6 +86,7 @@ pub struct Source {
     pub horizontal_enabled: bool,
     pub vertical_enabled: bool,
 
+    #[serde(default)] pub visual: VisualSettings,
     pub horizontal_transform: SourceTransform,
     pub vertical_transform: SourceTransform,
 }
@@ -103,8 +104,17 @@ impl Source {
             horizontal_enabled: true,
             vertical_enabled: true,
 
+            visual: VisualSettings::default(),
             horizontal_transform: SourceTransform::default(),
             vertical_transform: SourceTransform::default(),
         }
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisualSettings {
+    pub color: [f32;4], pub image_path: String, pub fit: u8, pub crop: [f32;4],
+    pub circle: bool, pub radius: f32, pub border: f32, pub border_color: [f32;4],
+}
+impl Default for VisualSettings { fn default()->Self {Self{color:[0.25,0.45,0.85,1.],image_path:String::new(),fit:0,crop:[0.,0.,1.,1.],circle:false,radius:0.,border:0.,border_color:[1.;4]}} }

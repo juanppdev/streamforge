@@ -7,22 +7,12 @@ pub struct CanvasDiagnosticsScreen;
 
 impl CanvasDiagnosticsScreen {
     pub fn show(ui: &mut Ui, renderer: &mut ForgeRenderer) {
-        for (orientation, title) in [
-            (CanvasOrientation::Horizontal, "Horizontal Canvas"),
-            (CanvasOrientation::Vertical, "Vertical Canvas"),
-        ] {
-            ui.push_id(title, |ui| {
-                Self::show_canvas(ui, renderer, orientation, title)
-            });
+        for (orientation, title) in [(CanvasOrientation::Horizontal, "Horizontal Canvas"), (CanvasOrientation::Vertical, "Vertical Canvas")] {
+            ui.push_id(title, |ui| Self::show_canvas(ui, renderer, orientation, title));
             ui.separator();
         }
     }
-    fn show_canvas(
-        ui: &mut Ui,
-        renderer: &mut ForgeRenderer,
-        orientation: CanvasOrientation,
-        title: &str,
-    ) {
+    fn show_canvas(ui: &mut Ui, renderer: &mut ForgeRenderer, orientation: CanvasOrientation, title: &str) {
         ui.heading(title);
 
         let Some(canvas) = renderer.canvas(orientation) else {
@@ -134,6 +124,11 @@ impl CanvasDiagnosticsScreen {
 
         ui.separator();
 
+        let stats=renderer.composition_stats(orientation);
+        ui.label(format!("Composition submissions: {} | skips: {} | draws: {}",stats.submissions,stats.skips,stats.draws));
+        ui.label(format!("Shared source textures: {}",renderer.shared_frame_count()));
+        let mut override_pattern=renderer.pattern_override(orientation);
+        if ui.checkbox(&mut override_pattern,"Force diagnostic pattern").changed(){renderer.set_pattern_override(orientation,override_pattern);ui.ctx().request_repaint();}
         ui.label(RichText::new("Test Pattern").strong());
 
         ComboBox::from_id_salt("horizontal_canvas_pattern")

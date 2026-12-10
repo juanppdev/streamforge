@@ -2951,6 +2951,7 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui",
+ "image",
  "open",
  "rfd",
  "serde",

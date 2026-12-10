@@ -1,3 +1,4 @@
+mod composition;
 mod app;
 mod components;
 mod gpu_preview;
@@ -50,6 +51,7 @@ fn main() -> Result<()> {
 
     snapshot.normalize();
 
+
     match source {
         LoadSource::Primary => {
             tracing::info!("Configuration loaded");
@@ -69,7 +71,14 @@ fn main() -> Result<()> {
     eframe::run_native(
         "StreamForge Studio",
         options,
-        Box::new(move |cc| Ok(Box::new(StreamForgeApp::new(cc, snapshot, store, source)?))),
+        Box::new(move |cc| {
+            Ok(Box::new(StreamForgeApp::new(
+                cc,
+                snapshot,
+                store,
+                source,
+            )?))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("Failed to start StreamForge: {error}"))?;
 

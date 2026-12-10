@@ -34,3 +34,4 @@ serde_json.workspace = true
 streamforge-settings.workspace = true
 rfd.workspace = true
 open.workspace = true
+image = { version = "=0.25.10", default-features = false, features = ["png"] }

@@ -27,24 +27,13 @@ impl CanvasRenderer {
         Self::new_oriented(resources, resolution, CanvasOrientation::Horizontal)
     }
 
-    pub fn new_oriented(
-        resources: &mut GpuResourceManager,
-        resolution: Resolution,
-        orientation: CanvasOrientation,
-    ) -> Result<Self> {
+    pub fn new_oriented(resources: &mut GpuResourceManager, resolution: Resolution, orientation: CanvasOrientation) -> Result<Self> {
         Self::new_shared(resources, resolution, orientation, None)
     }
 
-    pub(crate) fn shared_pipeline(&self) -> std::sync::Arc<super::pipeline::SharedCanvasPipeline> {
-        self.pipeline.shared()
-    }
+    pub(crate) fn shared_pipeline(&self) -> std::sync::Arc<super::pipeline::SharedCanvasPipeline> { self.pipeline.shared() }
 
-    pub(crate) fn new_shared(
-        resources: &mut GpuResourceManager,
-        resolution: Resolution,
-        orientation: CanvasOrientation,
-        shared: Option<std::sync::Arc<super::pipeline::SharedCanvasPipeline>>,
-    ) -> Result<Self> {
+    pub(crate) fn new_shared(resources: &mut GpuResourceManager, resolution: Resolution, orientation: CanvasOrientation, shared: Option<std::sync::Arc<super::pipeline::SharedCanvasPipeline>>) -> Result<Self> {
         Self::validate_oriented(resolution, orientation)?;
 
         let target = CanvasRenderTarget::new(resources, resolution)?;
@@ -124,6 +113,11 @@ impl CanvasRenderer {
         self.dirty = true;
     }
 
+    pub(crate) fn record_composition(&mut self, rendered: bool, elapsed: f64) {
+        self.dirty = false;
+        if rendered { self.stats.record_render(elapsed); } else { self.stats.record_skip(); }
+    }
+
     pub fn render_if_dirty(&mut self, resources: &GpuResourceManager) -> Result<bool> {
         if !self.dirty {
             self.stats.record_skip();
@@ -140,14 +134,14 @@ impl CanvasRenderer {
         let view = self.target.create_view(resources)?;
         let context = resources.context();
         crate::context::checked_gpu(context.device(), || -> Result<()> {
-            self.pipeline.update_uniforms(resources, uniforms)?;
+        self.pipeline.update_uniforms(resources, uniforms)?;
 
-            let mut encoder = context.create_command_encoder("StreamForge Canvas Encoder");
+        let mut encoder = context.create_command_encoder("StreamForge Canvas Encoder");
 
-            self.pipeline.render(&mut encoder, &view);
+        self.pipeline.render(&mut encoder, &view);
 
-            context.submit(encoder);
-            Ok(())
+        context.submit(encoder);
+        Ok(())
         })??;
 
         self.dirty = false;
@@ -181,10 +175,7 @@ impl CanvasRenderer {
             let view = new_target.create_view(resources)?;
             let context = resources.context();
             crate::context::checked_gpu(context.device(), || -> Result<()> {
-                self.pipeline.update_uniforms(
-                    resources,
-                    CanvasUniforms::new(resolution.width, resolution.height, self.pattern),
-                )?;
+                self.pipeline.update_uniforms(resources, CanvasUniforms::new(resolution.width, resolution.height, self.pattern))?;
                 let mut encoder = context.create_command_encoder("Provisional canvas");
                 self.pipeline.render(&mut encoder, &view);
                 context.submit(encoder);
@@ -199,8 +190,7 @@ impl CanvasRenderer {
         let previous_target = std::mem::replace(&mut self.target, new_target);
 
         self.dirty = false;
-        self.stats
-            .record_render(started.elapsed().as_secs_f64() * 1000.0);
+        self.stats.record_render(started.elapsed().as_secs_f64() * 1000.0);
         self.stats.record_resize();
 
         self.stats.set_target_memory(self.target.estimated_bytes());
@@ -215,9 +205,7 @@ impl CanvasRenderer {
     }
 
     pub fn discard(self, resources: &mut GpuResourceManager) -> Result<()> {
-        let Self {
-            target, pipeline, ..
-        } = self;
+        let Self { target, pipeline, .. } = self;
         let result = resources.discard_texture(target.id());
         result.and(pipeline.discard(resources))
     }
@@ -259,29 +247,7 @@ mod tests {
 
 #[cfg(test)]
 mod vertical_tests {
-    use super::*;
-    #[test]
-    fn vertical_presets() {
-        for (w, h) in [(720, 1280), (1080, 1920), (1440, 2560), (2160, 3840)] {
-            assert!(
-                CanvasRenderer::validate_oriented(
-                    Resolution::new(w, h),
-                    CanvasOrientation::Vertical
-                )
-                .is_ok()
-            );
-        }
-    }
-    #[test]
-    fn rejects_landscape_and_square() {
-        for (w, h) in [(1920, 1080), (1080, 1080), (721, 1280), (0, 1280)] {
-            assert!(
-                CanvasRenderer::validate_oriented(
-                    Resolution::new(w, h),
-                    CanvasOrientation::Vertical
-                )
-                .is_err()
-            );
-        }
-    }
+ use super::*;
+ #[test] fn vertical_presets() { for (w,h) in [(720,1280),(1080,1920),(1440,2560),(2160,3840)] { assert!(CanvasRenderer::validate_oriented(Resolution::new(w,h), CanvasOrientation::Vertical).is_ok()); } }
+ #[test] fn rejects_landscape_and_square() { for (w,h) in [(1920,1080),(1080,1080),(721,1280),(0,1280)] { assert!(CanvasRenderer::validate_oriented(Resolution::new(w,h), CanvasOrientation::Vertical).is_err()); } }
 }
