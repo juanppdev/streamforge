@@ -12,6 +12,10 @@ use streamforge_renderer::{Canvas, GpuInfo};
 
 use streamforge_settings::{LoadSource, SettingsStore};
 
+use crate::persistence::{StorageAction, StorageInfo};
+
+use crate::screens::settings::SettingsTab;
+
 use crate::{
     layout::LayoutState,
     panels::{HeaderPanel, StatusBar, StudioPanel},
@@ -44,6 +48,12 @@ pub struct StreamForgeApp {
     autosave: AutoSave,
 
     window_settings: WindowSettings,
+
+    settings_tab: SettingsTab,
+
+    storage_info: StorageInfo,
+
+    storage_confirmation: Option<StorageAction>,
 }
 
 impl StreamForgeApp {
@@ -122,6 +132,12 @@ impl StreamForgeApp {
             window_settings: snapshot.window,
 
             autosave,
+
+            settings_tab: SettingsTab::default(),
+
+            storage_info: StorageInfo::default(),
+
+            storage_confirmation: None,
         })
     }
 
@@ -274,6 +290,290 @@ impl StreamForgeApp {
 
         self.vertical_canvas.resolution.height = self.studio.video.vertical_height;
     }
+
+    fn refresh_storage_info(&mut self) {
+        let store = self.autosave.store();
+
+        self.storage_info = StorageInfo {
+            directory: store.config_directory().display().to_string(),
+
+            primary_exists: store.primary_exists(),
+
+            backup_exists: store.backup_exists(),
+
+            primary_size: store.primary_size(),
+
+            backup_size: store.backup_size(),
+        };
+    }
+
+    fn apply_settings_snapshot(&mut self, ctx: &Context, mut snapshot: SettingsSnapshot) {
+        snapshot.normalize();
+
+        self.theme_manager.set_settings(ctx, snapshot.theme);
+
+        self.layout = snapshot.layout;
+
+        self.studio = snapshot.studio;
+
+        self.low_power_mode = snapshot.low_power_mode;
+
+        self.vertical_canvas.enabled = snapshot.vertical_enabled;
+
+        self.window_settings = snapshot.window;
+
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            self.window_settings.width,
+            self.window_settings.height,
+        )));
+
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+            self.window_settings.maximized,
+        ));
+
+        self.studio.show_settings = true;
+
+        self.sync_video_settings();
+
+        ctx.request_repaint();
+    }
+
+    fn validate_imported_snapshot(snapshot: &SettingsSnapshot) -> anyhow::Result<()> {
+        use streamforge_core::Resolution;
+
+        let video = &snapshot.studio.video;
+
+        let horizontal = Resolution::new(video.horizontal_width, video.horizontal_height);
+
+        let vertical = Resolution::new(video.vertical_width, video.vertical_height);
+
+        anyhow::ensure!(
+            horizontal.is_valid()
+                && !horizontal.is_vertical()
+                && horizontal.width <= 3840
+                && horizontal.height <= 2160,
+            "Invalid horizontal resolution"
+        );
+
+        anyhow::ensure!(
+            vertical.is_valid()
+                && vertical.is_vertical()
+                && vertical.width <= 2160
+                && vertical.height <= 3840,
+            "Invalid vertical resolution"
+        );
+
+        anyhow::ensure!((1..=120).contains(&video.fps), "Invalid frame rate");
+
+        anyhow::ensure!(
+            (500..=50000).contains(&video.bitrate_kbps),
+            "Invalid video bitrate"
+        );
+
+        anyhow::ensure!(
+            !snapshot.studio.scenes.is_empty(),
+            "Configuration must contain at least one scene"
+        );
+
+        Ok(())
+    }
+
+    fn execute_storage_action(
+        &mut self,
+        ctx: &Context,
+        action: StorageAction,
+    ) -> anyhow::Result<Option<String>> {
+        match action {
+            StorageAction::Save => {
+                self.update_window_settings(ctx);
+
+                let snapshot = self.create_settings_snapshot();
+
+                self.autosave.force_save(&snapshot)?;
+
+                Ok(Some("Configuration saved successfully.".into()))
+            }
+
+            StorageAction::Export => {
+                let path = rfd::FileDialog::new()
+                    .add_filter("JSON Configuration", &["json"])
+                    .set_file_name("streamforge-config.json")
+                    .save_file();
+
+                let Some(path) = path else {
+                    return Ok(None);
+                };
+
+                self.update_window_settings(ctx);
+
+                let snapshot = self.create_settings_snapshot();
+
+                let store = self.autosave.store();
+
+                anyhow::ensure!(
+                    path.as_path() != store.primary_path() && path.as_path() != store.backup_path(),
+                    "Select an external export file"
+                );
+
+                store.export(&path, &snapshot)?;
+
+                Ok(Some("Configuration exported successfully.".into()))
+            }
+
+            StorageAction::Import => {
+                let path = rfd::FileDialog::new()
+                    .add_filter("JSON Configuration", &["json"])
+                    .pick_file();
+
+                let Some(path) = path else {
+                    return Ok(None);
+                };
+
+                let mut snapshot: SettingsSnapshot = self.autosave.store().import(&path)?;
+
+                snapshot.normalize();
+
+                Self::validate_imported_snapshot(&snapshot)?;
+
+                self.autosave.force_save(&snapshot)?;
+
+                self.apply_settings_snapshot(ctx, snapshot);
+
+                Ok(Some("Configuration imported successfully.".into()))
+            }
+
+            StorageAction::CreateBackup => {
+                self.update_window_settings(ctx);
+
+                let snapshot = self.create_settings_snapshot();
+
+                self.autosave.force_save(&snapshot)?;
+
+                self.autosave.store().create_backup(&snapshot)?;
+
+                Ok(Some("Backup created successfully.".into()))
+            }
+
+            StorageAction::RestoreBackup => {
+                let mut snapshot: SettingsSnapshot = self.autosave.store().load_backup()?;
+
+                snapshot.normalize();
+
+                Self::validate_imported_snapshot(&snapshot)?;
+
+                self.autosave.force_save(&snapshot)?;
+
+                self.apply_settings_snapshot(ctx, snapshot);
+
+                Ok(Some("Backup restored successfully.".into()))
+            }
+
+            StorageAction::OpenFolder => {
+                let directory = self.autosave.store().config_directory();
+
+                open::that(directory)?;
+
+                Ok(None)
+            }
+
+            StorageAction::Reset => {
+                let mut snapshot = SettingsSnapshot::default();
+
+                snapshot.normalize();
+
+                self.autosave.force_save(&snapshot)?;
+
+                self.apply_settings_snapshot(ctx, snapshot);
+
+                Ok(Some("Default configuration restored.".into()))
+            }
+        }
+    }
+
+    fn handle_storage_action(&mut self, ctx: &Context, action: StorageAction) {
+        match self.execute_storage_action(ctx, action) {
+            Ok(Some(message)) => {
+                self.studio.notification = Some(message);
+            }
+
+            Ok(None) => {}
+
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "Storage operation failed"
+                );
+
+                self.studio.notification = Some(format!("Storage error: {error}"));
+            }
+        }
+
+        self.refresh_storage_info();
+    }
+
+    fn render_storage_confirmation(&mut self, ctx: &Context) {
+        let Some(action) = self.storage_confirmation else {
+            return;
+        };
+
+        let message = match action {
+            StorageAction::Import => {
+                "Importing a configuration will replace \
+             your current preferences."
+            }
+
+            StorageAction::RestoreBackup => {
+                "Restoring the backup will replace \
+             your current configuration."
+            }
+
+            StorageAction::Reset => {
+                "This will reset all local preferences \
+             to their default values."
+            }
+
+            StorageAction::CreateBackup => "This will replace the existing local backup.",
+
+            _ => {
+                self.storage_confirmation = None;
+                return;
+            }
+        };
+
+        let mut confirmed = false;
+        let mut cancelled = false;
+
+        egui::Window::new("Confirm operation")
+            .id(egui::Id::new("storage_confirmation"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(message);
+
+                ui.add_space(12.0);
+
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        cancelled = true;
+                    }
+
+                    if ui.button("Confirm").clicked() {
+                        confirmed = true;
+                    }
+                });
+            });
+
+        if cancelled {
+            self.storage_confirmation = None;
+        }
+
+        if confirmed {
+            self.storage_confirmation = None;
+
+            self.handle_storage_action(ctx, action);
+        }
+    }
 }
 
 impl App for StreamForgeApp {
@@ -288,9 +588,35 @@ impl App for StreamForgeApp {
 
         self.sync_video_settings();
 
+        let settings_was_open = self.studio.show_settings;
+
         self.render_studio(ctx);
 
-        SettingsScreen::show(ctx, &mut self.studio);
+        if self.studio.show_settings && !settings_was_open {
+            self.refresh_storage_info();
+        }
+
+        if let Some(action) = SettingsScreen::show(
+            ctx,
+            &mut self.studio,
+            &mut self.settings_tab,
+            &self.storage_info,
+        ) {
+            match action {
+                StorageAction::Import
+                | StorageAction::RestoreBackup
+                | StorageAction::CreateBackup
+                | StorageAction::Reset => {
+                    self.storage_confirmation = Some(action);
+                }
+
+                _ => {
+                    self.handle_storage_action(ctx, action);
+                }
+            }
+        }
+
+        self.render_storage_confirmation(ctx);
 
         self.update_persistence(ctx);
 

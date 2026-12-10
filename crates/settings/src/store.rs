@@ -197,6 +197,90 @@ impl SettingsStore {
     pub fn backup_path(&self) -> &Path {
         &self.backup
     }
+
+    pub fn export<T>(&self, path: &Path, data: &T) -> Result<()>
+    where
+        T: Serialize,
+    {
+        let envelope = SettingsEnvelope {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            data,
+        };
+
+        let bytes = serde_json::to_vec_pretty(&envelope)?;
+
+        if bytes.len() as u64 > MAX_FILE_SIZE {
+            return Err(SettingsError::FileTooLarge);
+        }
+
+        Self::atomic_write(path, &bytes)?;
+
+        tracing::info!(
+            path = %path.display(),
+            "Configuration exported"
+        );
+
+        Ok(())
+    }
+
+    pub fn import<T>(&self, path: &Path) -> Result<T>
+    where
+        T: DeserializeOwned,
+    {
+        let data = self.read_file::<T>(path)?;
+
+        tracing::info!(
+            path = %path.display(),
+            "Configuration imported"
+        );
+
+        Ok(data)
+    }
+
+    pub fn create_backup<T>(&self, data: &T) -> Result<()>
+    where
+        T: Serialize,
+    {
+        self.export(&self.backup, data)?;
+
+        tracing::info!(
+            path = %self.backup.display(),
+            "Manual backup created"
+        );
+
+        Ok(())
+    }
+
+    pub fn load_backup<T>(&self) -> Result<T>
+    where
+        T: DeserializeOwned,
+    {
+        self.read_file::<T>(&self.backup)
+    }
+
+    pub fn config_directory(&self) -> &Path {
+        self.primary.parent().unwrap_or_else(|| Path::new("."))
+    }
+
+    pub fn primary_exists(&self) -> bool {
+        self.primary.is_file()
+    }
+
+    pub fn backup_exists(&self) -> bool {
+        self.backup.is_file()
+    }
+
+    pub fn primary_size(&self) -> Option<u64> {
+        std::fs::metadata(&self.primary)
+            .ok()
+            .map(|metadata| metadata.len())
+    }
+
+    pub fn backup_size(&self) -> Option<u64> {
+        std::fs::metadata(&self.backup)
+            .ok()
+            .map(|metadata| metadata.len())
+    }
 }
 
 #[cfg(test)]

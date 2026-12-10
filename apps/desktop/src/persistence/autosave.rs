@@ -72,7 +72,7 @@ impl AutoSave {
     {
         let bytes = serde_json::to_vec(data)?;
 
-        if self.last_saved.as_ref() == Some(&bytes) {
+        if self.last_saved.as_ref() == Some(&bytes) && self.store.primary_exists() {
             self.pending = None;
 
             return Ok(());
@@ -107,7 +107,7 @@ impl AutoSave {
     {
         let bytes = serde_json::to_vec(data)?;
 
-        if self.last_saved.as_ref() == Some(&bytes) {
+        if self.last_saved.as_ref() == Some(&bytes) && self.store.primary_exists() {
             self.pending = None;
 
             return Ok(());
@@ -130,5 +130,24 @@ impl AutoSave {
                 Err(error)
             }
         }
+    }
+
+    pub fn store(&self) -> &SettingsStore {
+        &self.store
+    }
+
+    pub fn force_save<T>(&mut self, data: &T) -> Result<()>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        self.store.save(data)?;
+
+        self.mark_saved(data)?;
+
+        self.retry_after = None;
+
+        tracing::info!("Configuration manually saved");
+
+        Ok(())
     }
 }

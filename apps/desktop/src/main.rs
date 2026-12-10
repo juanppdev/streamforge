@@ -49,6 +49,12 @@ fn main() -> Result<()> {
 
     snapshot.normalize();
 
+    if source != LoadSource::Primary {
+        store.save(&snapshot)?;
+
+        tracing::info!("Initial configuration saved");
+    }
+
     match source {
         LoadSource::Primary => {
             tracing::info!("Configuration loaded");
@@ -68,7 +74,14 @@ fn main() -> Result<()> {
     eframe::run_native(
         "StreamForge Studio",
         options,
-        Box::new(move |cc| Ok(Box::new(StreamForgeApp::new(cc, snapshot, store, source)?))),
+        Box::new(move |cc| {
+            Ok(Box::new(StreamForgeApp::new(
+                cc,
+                snapshot,
+                store,
+                LoadSource::Primary,
+            )?))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("Failed to start StreamForge: {error}"))?;
 
