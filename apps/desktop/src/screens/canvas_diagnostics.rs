@@ -7,12 +7,22 @@ pub struct CanvasDiagnosticsScreen;
 
 impl CanvasDiagnosticsScreen {
     pub fn show(ui: &mut Ui, renderer: &mut ForgeRenderer) {
-        for (orientation, title) in [(CanvasOrientation::Horizontal, "Horizontal Canvas"), (CanvasOrientation::Vertical, "Vertical Canvas")] {
-            ui.push_id(title, |ui| Self::show_canvas(ui, renderer, orientation, title));
+        for (orientation, title) in [
+            (CanvasOrientation::Horizontal, "Horizontal Canvas"),
+            (CanvasOrientation::Vertical, "Vertical Canvas"),
+        ] {
+            ui.push_id(title, |ui| {
+                Self::show_canvas(ui, renderer, orientation, title)
+            });
             ui.separator();
         }
     }
-    fn show_canvas(ui: &mut Ui, renderer: &mut ForgeRenderer, orientation: CanvasOrientation, title: &str) {
+    fn show_canvas(
+        ui: &mut Ui,
+        renderer: &mut ForgeRenderer,
+        orientation: CanvasOrientation,
+        title: &str,
+    ) {
         ui.heading(title);
 
         let Some(canvas) = renderer.canvas(orientation) else {

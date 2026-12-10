@@ -56,7 +56,15 @@ impl StudioPanel {
                     state.show_chat,
                 );
 
-                Self::render_preview(ui, &geometry, horizontal, vertical, horizontal_texture, vertical_texture, colors);
+                Self::render_preview(
+                    ui,
+                    &geometry,
+                    horizontal,
+                    vertical,
+                    horizontal_texture,
+                    vertical_texture,
+                    colors,
+                );
 
                 Self::render_chat(ui, state, &geometry, colors);
 
@@ -76,7 +84,14 @@ impl StudioPanel {
         colors: &ThemeColors,
     ) {
         PanelCard::show_at(ui, "Program Preview", geometry.preview, colors, |ui| {
-            PreviewPanel::show(ui, horizontal, vertical, horizontal_texture, vertical_texture, colors);
+            PreviewPanel::show(
+                ui,
+                horizontal,
+                vertical,
+                horizontal_texture,
+                vertical_texture,
+                colors,
+            );
         });
     }
 

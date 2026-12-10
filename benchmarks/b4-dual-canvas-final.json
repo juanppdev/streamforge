@@ -1,0 +1,92 @@
+{
+  "stage": "B.4.18",
+  "build": "release",
+  "idle_seconds": 30,
+  "regression": {
+    "passed": 44,
+    "failed": 0
+  },
+  "normal": {
+    "ram_mib": 298.4,
+    "cpu_percent": 0.4,
+    "ui_hz": 12
+  },
+  "low_power": {
+    "ram_mib": 298.4,
+    "cpu_percent": 0.1,
+    "ui_hz": 4
+  },
+  "horizontal": {
+    "resolution": [
+      1280,
+      720
+    ],
+    "target_mib": 3.52,
+    "uniform_bytes": 16,
+    "frames_before": 3,
+    "frames_after": 3,
+    "passes_before": 3,
+    "passes_after": 3,
+    "skipped_updates": 18000,
+    "resize_count": 2,
+    "pattern_changes": 0,
+    "last_submission_ms": 0.262
+  },
+  "vertical": {
+    "resolution": [
+      1080,
+      1920
+    ],
+    "target_mib": 7.91,
+    "uniform_bytes": 16,
+    "frames_before": 1,
+    "frames_after": 1,
+    "passes_before": 1,
+    "passes_after": 1,
+    "skipped_updates": 1400,
+    "resize_count": 0,
+    "pattern_changes": 0,
+    "last_submission_ms": 0.497
+  },
+  "resources": {
+    "active_mib": 11.43,
+    "cached_mib": 0,
+    "peak_mib": 17.58,
+    "active_textures": 2,
+    "active_buffers": 2,
+    "cached_textures": 0,
+    "cached_buffers": 0,
+    "allocations": 6,
+    "reuses": 0,
+    "evictions": 2,
+    "rejected": 0
+  },
+  "vertical_off": {
+    "ram_mib": 299.6,
+    "cpu_percent": 0.3,
+    "ui_hz": 12,
+    "active_mib": 3.52,
+    "cached_mib": 0,
+    "active_textures": 1,
+    "active_buffers": 1
+  },
+  "preview_cpu_readback": false,
+  "resource_diagnostic": "PASSED",
+  "user_observations": null,
+  "expected_persistent_bytes": 11980832,
+  "budget_mib": 256,
+  "targets": {
+    "ram_mib_max": 330,
+    "cpu_normal_max": 1,
+    "cpu_low_power_max": 0.5,
+    "ui_normal_max": 15,
+    "ui_low_power_max": 5
+  },
+  "status": "passed_with_observations",
+  "limitations": [
+    "User-reported measurements; horizontal resolution 720p instead of planned QHD.",
+    "Not a controlled comparison with B.3.",
+    "No sustained live video or macOS validation.",
+    "Submission time is not GPU execution time."
+  ]
+}

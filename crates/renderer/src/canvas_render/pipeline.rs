@@ -22,9 +22,14 @@ impl CanvasPipeline {
         Self::new_shared(resources, None)
     }
 
-    pub(crate) fn shared(&self) -> std::sync::Arc<SharedCanvasPipeline> { self.shared.clone() }
+    pub(crate) fn shared(&self) -> std::sync::Arc<SharedCanvasPipeline> {
+        self.shared.clone()
+    }
 
-    pub(crate) fn new_shared(resources: &mut GpuResourceManager, shared: Option<std::sync::Arc<SharedCanvasPipeline>>) -> Result<Self> {
+    pub(crate) fn new_shared(
+        resources: &mut GpuResourceManager,
+        shared: Option<std::sync::Arc<SharedCanvasPipeline>>,
+    ) -> Result<Self> {
         let uniform_buffer_id = resources.acquire_buffer(
             BufferSpec::uniform(CanvasUniforms::SIZE),
             "StreamForge Canvas Uniform Buffer",
@@ -36,108 +41,118 @@ impl CanvasPipeline {
         let uniform_buffer = resources.buffer(uniform_buffer_id)?;
 
         let created = crate::context::checked_gpu(device, || {
-        let shared = shared.unwrap_or_else(|| {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("StreamForge Canvas Shader"),
+            let shared = shared.unwrap_or_else(|| {
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("StreamForge Canvas Shader"),
 
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/test_pattern.wgsl").into()),
-        });
+                    source: wgpu::ShaderSource::Wgsl(
+                        include_str!("shaders/test_pattern.wgsl").into(),
+                    ),
+                });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("StreamForge Canvas Bind Group Layout"),
+                let bind_group_layout =
+                    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some("StreamForge Canvas Bind Group Layout"),
 
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+                        entries: &[wgpu::BindGroupLayoutEntry {
+                            binding: 0,
 
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
 
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
 
-                    has_dynamic_offset: false,
+                                has_dynamic_offset: false,
 
-                    min_binding_size: wgpu::BufferSize::new(CanvasUniforms::SIZE),
-                },
+                                min_binding_size: wgpu::BufferSize::new(CanvasUniforms::SIZE),
+                            },
 
-                count: None,
-            }],
-        });
+                            count: None,
+                        }],
+                    });
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("StreamForge Canvas Pipeline Layout"),
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("StreamForge Canvas Pipeline Layout"),
 
-            bind_group_layouts: &[&bind_group_layout],
+                        bind_group_layouts: &[&bind_group_layout],
 
-            push_constant_ranges: &[],
-        });
+                        push_constant_ranges: &[],
+                    });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("StreamForge Canvas Render Pipeline"),
+                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("StreamForge Canvas Render Pipeline"),
 
-            layout: Some(&pipeline_layout),
+                    layout: Some(&pipeline_layout),
 
-            vertex: wgpu::VertexState {
-                module: &shader,
+                    vertex: wgpu::VertexState {
+                        module: &shader,
 
-                entry_point: Some("vs_main"),
+                        entry_point: Some("vs_main"),
 
-                buffers: &[],
+                        buffers: &[],
 
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
 
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
 
-                entry_point: Some("fs_main"),
+                        entry_point: Some("fs_main"),
 
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: Self::FORMAT,
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: Self::FORMAT,
 
-                    blend: None,
+                            blend: None,
 
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
 
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
 
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
 
-                cull_mode: None,
+                        cull_mode: None,
 
-                ..Default::default()
-            },
+                        ..Default::default()
+                    },
 
-            depth_stencil: None,
+                    depth_stencil: None,
 
-            multisample: wgpu::MultisampleState::default(),
+                    multisample: wgpu::MultisampleState::default(),
 
-            multiview: None,
+                    multiview: None,
 
-            cache: None,
-        });
+                    cache: None,
+                });
 
-            std::sync::Arc::new(SharedCanvasPipeline { pipeline, layout: bind_group_layout })
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("StreamForge Canvas Bind Group"),
+                std::sync::Arc::new(SharedCanvasPipeline {
+                    pipeline,
+                    layout: bind_group_layout,
+                })
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("StreamForge Canvas Bind Group"),
 
-            layout: &shared.layout,
+                layout: &shared.layout,
 
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
 
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
+                    resource: uniform_buffer.as_entire_binding(),
+                }],
+            });
 
-        (shared, bind_group)
+            (shared, bind_group)
         });
         let (shared, bind_group) = match created {
             Ok(value) => value,
-            Err(error) => { let _ = resources.discard_buffer(uniform_buffer_id); return Err(error); }
+            Err(error) => {
+                let _ = resources.discard_buffer(uniform_buffer_id);
+                return Err(error);
+            }
         };
         tracing::info!("Canvas render pipeline created");
 
@@ -196,7 +211,11 @@ impl CanvasPipeline {
     }
 
     pub fn discard(self, resources: &mut GpuResourceManager) -> Result<()> {
-        let Self { shared, bind_group, uniform_buffer_id } = self;
+        let Self {
+            shared,
+            bind_group,
+            uniform_buffer_id,
+        } = self;
         drop(bind_group);
         drop(shared);
         resources.discard_buffer(uniform_buffer_id)

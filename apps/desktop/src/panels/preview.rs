@@ -61,7 +61,13 @@ impl PreviewPanel {
 
                     ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show_with_texture(ui, vertical, Vec2::new(vertical_width, height), colors, vertical_texture);
+                    CanvasPreview::show_with_texture(
+                        ui,
+                        vertical,
+                        Vec2::new(vertical_width, height),
+                        colors,
+                        vertical_texture,
+                    );
                 });
             });
         } else {
