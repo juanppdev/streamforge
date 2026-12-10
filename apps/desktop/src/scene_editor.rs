@@ -1,0 +1,513 @@
+use crate::state::{
+    StudioState,
+    source::{Source, SourceKind, SourceTransform},
+};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use streamforge_core::CanvasOrientation;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Move,
+    Resize(i32, i32),
+    Rotate,
+}
+#[derive(Clone)]
+struct Gesture {
+    scene: u64,
+    source: u64,
+    vertical: bool,
+    start: Pos2,
+    original: SourceTransform,
+    mode: Mode,
+    preview: SourceTransform,
+}
+#[derive(Clone)]
+struct Change {
+    scene: u64,
+    source: u64,
+    vertical: bool,
+    before: SourceTransform,
+    after: SourceTransform,
+}
+#[derive(Clone, Default)]
+struct Editor {
+    gesture: Option<Gesture>,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+}
+fn key() -> egui::Id {
+    egui::Id::new("scene_editor_b6")
+}
+fn transform(s: &Source, v: bool) -> SourceTransform {
+    if v {
+        s.vertical_transform
+    } else {
+        s.horizontal_transform
+    }
+}
+fn assign(s: &mut Source, v: bool, t: SourceTransform) {
+    if v {
+        s.vertical_transform = t;
+    } else {
+        s.horizontal_transform = t;
+    }
+}
+fn rotate(p: Vec2, a: f32) -> Vec2 {
+    let (s, c) = a.to_radians().sin_cos();
+    egui::vec2(c * p.x - s * p.y, s * p.x + c * p.y)
+}
+fn center(r: Rect, t: SourceTransform) -> Pos2 {
+    r.min
+        + egui::vec2(
+            (t.x + t.width / 2.) * r.width(),
+            (t.y + t.height / 2.) * r.height(),
+        )
+}
+fn point(r: Rect, t: SourceTransform, x: f32, y: f32) -> Pos2 {
+    center(r, t)
+        + rotate(
+            egui::vec2(x * t.width * r.width() / 2., y * t.height * r.height() / 2.),
+            t.rotation,
+        )
+}
+fn hit(r: Rect, t: SourceTransform, p: Pos2) -> bool {
+    let d = rotate(p - center(r, t), -t.rotation);
+    d.x.abs() <= t.width * r.width() / 2. && d.y.abs() <= t.height * r.height() / 2.
+}
+fn eligible(s: &Source, v: bool) -> bool {
+    s.visible
+        && (if v {
+            s.vertical_enabled
+        } else {
+            s.horizontal_enabled
+        })
+        && matches!(s.kind, SourceKind::Color | SourceKind::Image)
+        && (s.kind != SourceKind::Image || !s.visual.image_path.is_empty())
+}
+const HANDLES: [(i32, i32); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+fn rotation_handle(r: Rect, t: SourceTransform) -> Pos2 {
+    point(r, t, 0., -1.) + rotate(egui::vec2(0., -22.), t.rotation)
+}
+fn calculate(g: &Gesture, r: Rect, p: Pos2, shift: bool, snap: bool) -> SourceTransform {
+    let mut t = g.original;
+    let d = p - g.start;
+    match g.mode {
+        Mode::Move => {
+            t.x += d.x / r.width();
+            t.y += d.y / r.height();
+            if snap && t.rotation.abs() < 0.001 {
+                for (value, size, pixels) in [
+                    (&mut t.x, t.width, r.width()),
+                    (&mut t.y, t.height, r.height()),
+                ] {
+                    for target in [0., (1. - size) / 2., 1. - size] {
+                        if (*value - target).abs() * pixels < 7. {
+                            *value = target;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Mode::Rotate => {
+            let c = center(r, t);
+            let a = g.start - c;
+            let b = p - c;
+            t.rotation =
+                (t.rotation + (b.y.atan2(b.x) - a.y.atan2(a.x)).to_degrees()).rem_euclid(360.);
+            if shift {
+                t.rotation = (t.rotation / 15.).round() * 15.;
+            }
+        }
+        Mode::Resize(x, y) => {
+            let local = rotate(d, -t.rotation);
+            let w = t.width * r.width();
+            let h = t.height * r.height();
+            let mut nw = (w + local.x * x as f32).clamp(r.width() * 0.01, r.width() * 4.);
+            let mut nh = (h + local.y * y as f32).clamp(r.height() * 0.01, r.height() * 4.);
+            if shift {
+                let scale = if x == 0 {
+                    nh / h
+                } else if y == 0 {
+                    nw / w
+                } else if (nw / w - 1.).abs() > (nh / h - 1.).abs() {
+                    nw / w
+                } else {
+                    nh / h
+                };
+                let scale = scale.clamp(
+                    (r.width() * 0.01 / w).max(r.height() * 0.01 / h),
+                    (r.width() * 4. / w).min(r.height() * 4. / h),
+                );
+                nw = w * scale;
+                nh = h * scale;
+            }
+            let c = center(r, t)
+                + rotate(
+                    egui::vec2((nw - w) * x as f32 / 2., (nh - h) * y as f32 / 2.),
+                    t.rotation,
+                );
+            t.width = nw / r.width();
+            t.height = nh / r.height();
+            t.x = (c.x - r.left() - nw / 2.) / r.width();
+            t.y = (c.y - r.top() - nh / 2.) / r.height();
+        }
+    }
+    t
+}
+pub fn clear(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Editor>(key()));
+}
+pub fn draft(ctx: &egui::Context, state: &StudioState) -> Option<Source> {
+    let e = ctx.data(|d| d.get_temp::<Editor>(key()))?;
+    let g = e.gesture?;
+    if state.selected_scene != Some(g.scene) || state.selected_source != Some(g.source) {
+        return None;
+    }
+    let mut s = state
+        .active_scene()?
+        .sources
+        .iter()
+        .find(|s| s.id == g.source && !s.locked && eligible(s, g.vertical))?
+        .clone();
+    assign(&mut s, g.vertical, g.preview);
+    Some(s)
+}
+fn apply(state: &mut StudioState, c: &Change, undo: bool) -> bool {
+    if let Some(s) = state
+        .scenes
+        .iter_mut()
+        .find(|s| s.id == c.scene)
+        .and_then(|s| s.sources.iter_mut().find(|s| s.id == c.source && !s.locked))
+    {
+        let expected = if undo { c.after } else { c.before };
+        if transform(s, c.vertical) != expected {
+            return false;
+        }
+        assign(s, c.vertical, if undo { c.before } else { c.after });
+        true
+    } else {
+        false
+    }
+}
+fn history_step(e: &mut Editor, state: &mut StudioState, undo: bool) -> bool {
+    let entry = if undo { e.undo.last() } else { e.redo.last() }.cloned();
+    let Some(c) = entry else {
+        return false;
+    };
+    if !apply(state, &c, undo) {
+        state.notification = Some(
+            "History blocked: source missing, locked or transform changed outside the editor."
+                .into(),
+        );
+        return false;
+    }
+    if undo {
+        e.undo.pop();
+        e.redo.push(c);
+    } else {
+        e.redo.pop();
+        e.undo.push(c);
+    }
+    true
+}
+pub fn toolbar(ui: &mut Ui, state: &mut StudioState) {
+    let mut e = ui
+        .ctx()
+        .data(|d| d.get_temp::<Editor>(key()))
+        .unwrap_or_default();
+    let busy = e.gesture.is_some() || crate::panels::sources::live_draft(ui.ctx(), state).is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                !busy && !e.undo.is_empty(),
+                egui::Button::new(format!("Undo transform ({})", e.undo.len())),
+            )
+            .clicked()
+        {
+            history_step(&mut e, state, true);
+            ui.ctx().request_repaint();
+        }
+        if ui
+            .add_enabled(
+                !busy && !e.redo.is_empty(),
+                egui::Button::new(format!("Redo transform ({})", e.redo.len())),
+            )
+            .clicked()
+        {
+            history_step(&mut e, state, false);
+            ui.ctx().request_repaint();
+        }
+        if busy {
+            ui.small("Finish gesture or close Visual properties first");
+        }
+        ui.small("Shift: proportional / angle snap · Alt: disable position snap · Esc: cancel");
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(key(), e));
+}
+pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOrientation) {
+    if r.width() < 1. || r.height() < 1. {
+        return;
+    }
+    let v = matches!(orientation, CanvasOrientation::Vertical);
+    let ctx = ui.ctx().clone();
+    let mut e = ctx
+        .data(|d| d.get_temp::<Editor>(key()))
+        .unwrap_or_default();
+    let Some(scene) = state.active_scene() else {
+        return;
+    };
+    let scene_id = scene.id;
+    if e.gesture.as_ref().is_some_and(|g| {
+        g.scene != scene_id
+            || state.selected_source != Some(g.source)
+            || !scene
+                .sources
+                .iter()
+                .any(|s| s.id == g.source && !s.locked && eligible(s, g.vertical))
+    }) {
+        e.gesture = None;
+        ctx.request_repaint();
+    }
+    let response = ui.interact(
+        r,
+        ui.id().with(("canvas_editor", v)),
+        Sense::click_and_drag(),
+    );
+    let busy = crate::panels::sources::live_draft(&ctx, state).is_some();
+    let selected = scene
+        .sources
+        .iter()
+        .find(|s| Some(s.id) == state.selected_source && eligible(s, v));
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    if !busy && e.gesture.is_none() && (response.drag_started() || response.clicked()) {
+        if let Some(p) = pointer {
+            let start = if response.drag_started() {
+                ctx.input(|i| i.pointer.press_origin()).unwrap_or(p)
+            } else {
+                p
+            };
+            let handle = selected.filter(|s| !s.locked).and_then(|s| {
+                let t = transform(s, v);
+                if rotation_handle(r, t).distance(start) < 9. {
+                    Some((s, Mode::Rotate))
+                } else {
+                    HANDLES
+                        .iter()
+                        .find(|&&(x, y)| point(r, t, x as f32, y as f32).distance(start) < 8.)
+                        .map(|&(x, y)| (s, Mode::Resize(x, y)))
+                }
+            });
+            let picked = handle.or_else(|| {
+                scene
+                    .sources
+                    .iter()
+                    .find(|s| eligible(s, v) && hit(r, transform(s, v), start))
+                    .map(|s| (s, Mode::Move))
+            });
+            let id = picked.map(|(s, _)| s.id);
+            if let Some((s, mode)) = picked {
+                if response.drag_started() && !s.locked {
+                    let t = transform(s, v);
+                    e.gesture = Some(Gesture {
+                        scene: scene_id,
+                        source: s.id,
+                        vertical: v,
+                        start,
+                        original: t,
+                        mode,
+                        preview: t,
+                    });
+                }
+            }
+            state.selected_source = id;
+            ctx.request_repaint();
+        }
+    }
+    let mut commit = None;
+    if let Some(g) = e.gesture.as_mut().filter(|g| g.vertical == v) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape) || !i.focused) {
+            e.gesture = None;
+            ctx.request_repaint();
+        } else {
+            if let Some(p) = pointer {
+                let next = calculate(
+                    g,
+                    r,
+                    p,
+                    ctx.input(|i| i.modifiers.shift),
+                    !ctx.input(|i| i.modifiers.alt),
+                );
+                if next != g.preview {
+                    g.preview = next;
+                    ctx.request_repaint();
+                }
+            }
+            if response.drag_stopped() || ctx.input(|i| i.pointer.primary_released()) {
+                commit = Some(Change {
+                    scene: g.scene,
+                    source: g.source,
+                    vertical: v,
+                    before: g.original,
+                    after: g.preview,
+                });
+                e.gesture = None;
+                ctx.request_repaint();
+            } else if !ctx.input(|i| i.pointer.primary_down()) {
+                e.gesture = None;
+                ctx.request_repaint();
+            }
+        }
+    }
+    if let Some(c) = commit {
+        if c.before != c.after {
+            if apply(state, &c, false) {
+                e.undo.push(c);
+                if e.undo.len() > 100 {
+                    e.undo.remove(0);
+                }
+                e.redo.clear();
+            } else {
+                state.notification =
+                    Some("Gesture could not be committed: source changed or locked.".into());
+            }
+        }
+    }
+    if let Some(s) = state.active_scene().and_then(|sc| {
+        sc.sources
+            .iter()
+            .find(|s| Some(s.id) == state.selected_source && eligible(s, v))
+    }) {
+        let t = e
+            .gesture
+            .as_ref()
+            .filter(|g| g.source == s.id && g.vertical == v)
+            .map(|g| g.preview)
+            .unwrap_or_else(|| transform(s, v));
+        let painter = ui.painter_at(r);
+        let color = if s.locked {
+            Color32::GRAY
+        } else {
+            Color32::from_rgb(170, 145, 255)
+        };
+        let corners = [
+            point(r, t, -1., -1.),
+            point(r, t, 1., -1.),
+            point(r, t, 1., 1.),
+            point(r, t, -1., 1.),
+        ];
+        for i in 0..4 {
+            painter.line_segment([corners[i], corners[(i + 1) % 4]], Stroke::new(1.5, color));
+        }
+        if !s.locked && !busy {
+            for (x, y) in HANDLES {
+                painter.rect_filled(
+                    Rect::from_center_size(point(r, t, x as f32, y as f32), egui::vec2(7., 7.)),
+                    1.,
+                    color,
+                );
+            }
+            let h = rotation_handle(r, t);
+            painter.line_segment([point(r, t, 0., -1.), h], Stroke::new(1., color));
+            painter.circle_filled(h, 4., color);
+        }
+        if e.gesture
+            .as_ref()
+            .is_some_and(|g| g.vertical == v && g.mode == Mode::Move)
+            && t.rotation.abs() < 0.001
+        {
+            let c = center(r, t);
+            if (c.x - r.center().x).abs() < 0.5 {
+                painter.line_segment(
+                    [egui::pos2(c.x, r.top()), egui::pos2(c.x, r.bottom())],
+                    Stroke::new(1., Color32::GREEN),
+                );
+            }
+            if (c.y - r.center().y).abs() < 0.5 {
+                painter.line_segment(
+                    [egui::pos2(r.left(), c.y), egui::pos2(r.right(), c.y)],
+                    Stroke::new(1., Color32::GREEN),
+                );
+            }
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(key(), e));
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rotated_hit() {
+        let r = Rect::from_min_size(Pos2::ZERO, egui::vec2(200., 100.));
+        let t = SourceTransform {
+            x: 0.25,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+            rotation: 90.,
+            opacity: 1.,
+        };
+        assert!(hit(r, t, r.center()));
+        assert!(!hit(r, t, egui::pos2(150., 50.)));
+    }
+    #[test]
+    fn coordinate_center() {
+        let r = Rect::from_min_size(Pos2::ZERO, egui::vec2(200., 100.));
+        assert_eq!(center(r, SourceTransform::default()), r.center());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn history_round_trip_and_locked_source() {
+        let mut state = StudioState::default();
+        state.add_source(SourceKind::Color);
+        let scene = state.selected_scene.unwrap();
+        let source = state.selected_source.unwrap();
+        let before = state
+            .active_scene()
+            .unwrap()
+            .sources
+            .iter()
+            .find(|s| s.id == source)
+            .unwrap()
+            .horizontal_transform;
+        let mut after = before;
+        after.x += 0.125;
+        let c = Change {
+            scene,
+            source,
+            vertical: false,
+            before,
+            after,
+        };
+        assert!(apply(&mut state, &c, false));
+        let mut e = Editor::default();
+        e.undo.push(c);
+        assert!(history_step(&mut e, &mut state, true));
+        assert_eq!(e.redo.len(), 1);
+        assert!(history_step(&mut e, &mut state, false));
+        assert_eq!(e.undo.len(), 1);
+        state
+            .active_scene_mut()
+            .unwrap()
+            .sources
+            .iter_mut()
+            .find(|s| s.id == source)
+            .unwrap()
+            .locked = true;
+        assert!(!history_step(&mut e, &mut state, true));
+        assert_eq!(e.undo.len(), 1);
+    }
+}

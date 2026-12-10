@@ -7,6 +7,32 @@ use crate::{
 
 pub struct SourcesPanel;
 
+// Draft is never written to StudioState until explicitly committed.
+#[derive(Clone, PartialEq)]
+pub(crate) struct VisualDraft {
+    pub scene_id: u64,
+    pub source: crate::state::source::Source,
+}
+
+pub(crate) fn visual_draft_key() -> egui::Id {
+    egui::Id::new("source_visual_draft_live")
+}
+
+pub(crate) fn live_draft(ctx: &egui::Context, state: &StudioState) -> Option<VisualDraft> {
+    let draft = ctx.data(|data| data.get_temp::<VisualDraft>(visual_draft_key()))?;
+    if state.selected_scene != Some(draft.scene_id)
+        || state.selected_source != Some(draft.source.id)
+    {
+        return None;
+    }
+    state
+        .active_scene()?
+        .sources
+        .iter()
+        .find(|s| s.id == draft.source.id && !s.locked)?;
+    Some(draft)
+}
+
 impl SourcesPanel {
     pub fn show(ui: &mut Ui, state: &mut StudioState, colors: &ThemeColors) {
         let mut add_kind = None;
@@ -42,34 +68,171 @@ impl SourcesPanel {
 
         ui.separator();
 
-        let selected=state.selected_source;
-        if let Some(source)=state.active_scene_mut().and_then(|s|s.sources.iter_mut().find(|s|Some(s.id)==selected)) {
-            if matches!(source.kind,SourceKind::Color|SourceKind::Image) {
-                let key=egui::Id::new("source_visual_properties");
-                let mut open=ui.ctx().data(|d|d.get_temp::<bool>(key)).unwrap_or(false);
-                if ui.button("Visual properties").clicked(){open=true;}
-                let ctx=ui.ctx().clone();
-                egui::Window::new("Visual properties").id(key).open(&mut open).vscroll(true).show(&ctx,|ui| {
-                    ui.add_enabled_ui(!source.locked,|ui| {
-                        if source.kind==SourceKind::Color {ui.color_edit_button_rgba_unmultiplied(&mut source.visual.color);} else {
-                            if ui.button("Choose PNG image").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("PNG",&["png"]).pick_file(){source.visual.image_path=path.to_string_lossy().into_owned();}}
-                            ui.label(&source.visual.image_path);
-                            if ui.button("Clear image").clicked(){source.visual.image_path.clear();}
-                        }
-                        ui.checkbox(&mut source.horizontal_enabled,"Horizontal");ui.checkbox(&mut source.vertical_enabled,"Vertical");
-                        for (name,t) in [("Horizontal transform",&mut source.horizontal_transform),("Vertical transform",&mut source.vertical_transform)] {
-                            ui.collapsing(name,|ui|{for (label,value,range) in [("X",&mut t.x,-2.0..=2.0),("Y",&mut t.y,-2.0..=2.0),("Width",&mut t.width,0.01..=4.0),("Height",&mut t.height,0.01..=4.0),("Rotation °",&mut t.rotation,-360.0..=360.0),("Opacity",&mut t.opacity,0.0..=1.0)] {ui.add(egui::Slider::new(value,range).text(label));}});
-                        }
-                        egui::ComboBox::from_id_salt("fit").selected_text(match source.visual.fit{1=>"Fit",2=>"Fill",_=>"Stretch"}).show_ui(ui,|ui|{for (i,n) in [(0,"Stretch"),(1,"Fit"),(2,"Fill")]{ui.selectable_value(&mut source.visual.fit,i,n);}});
-                        let c=&mut source.visual.crop;
-                        ui.add(egui::Slider::new(&mut c[0],0.0..=0.99).text("Crop X"));ui.add(egui::Slider::new(&mut c[1],0.0..=0.99).text("Crop Y"));
-                        let max_w=1.0-c[0];let max_h=1.0-c[1];c[2]=c[2].clamp(0.01,max_w.max(0.01));c[3]=c[3].clamp(0.01,max_h.max(0.01));
-                        ui.add(egui::Slider::new(&mut c[2],0.01..=max_w.max(0.01)).text("Crop width"));ui.add(egui::Slider::new(&mut c[3],0.01..=max_h.max(0.01)).text("Crop height"));
-                        ui.checkbox(&mut source.visual.circle,"Circular mask");ui.add(egui::Slider::new(&mut source.visual.radius,0.0..=0.5).text("Corner radius"));ui.add(egui::Slider::new(&mut source.visual.border,0.0..=0.5).text("Border"));ui.color_edit_button_rgba_unmultiplied(&mut source.visual.border_color);
-                    });
-                });
-                ctx.data_mut(|d|d.insert_temp(key,open));
+        let selected = state.selected_source;
+        let draft_key = visual_draft_key();
+        let scene_id = state.selected_scene;
+        let ctx = ui.ctx().clone();
+        if let Some(source) = state
+            .active_scene_mut()
+            .and_then(|scene| {
+                scene
+                    .sources
+                    .iter_mut()
+                    .find(|source| Some(source.id) == selected)
+            })
+            .filter(|source| matches!(source.kind, SourceKind::Color | SourceKind::Image))
+        {
+            let mut draft = ctx
+                .data(|data| data.get_temp::<VisualDraft>(draft_key))
+                .filter(|draft| Some(draft.scene_id) == scene_id && draft.source.id == source.id)
+                .map(|draft| draft.source);
+            if ui.button("Visual properties").clicked() {
+                draft = Some(source.clone());
             }
+            if let Some(mut draft) = draft {
+                let previous = draft.clone();
+                let mut open = true;
+                let mut close = false;
+                egui::Window::new("Visual properties")
+                    .id(egui::Id::new(("source_visual_window", source.id)))
+                    .open(&mut open)
+                    .vscroll(true)
+                    .show(&ctx, |ui| {
+                        ui.label(&source.name);
+                        ui.label("Live preview — Apply Changes to save; Cancel to discard.");
+                        ui.add_enabled_ui(!source.locked, |ui| {
+                            if source.kind == SourceKind::Color {
+                                ui.label("Color (live preview)");
+                                ui.color_edit_button_rgba_unmultiplied(&mut draft.visual.color);
+                                // Direct channel controls also work without the popup picker.
+                                for (i, label) in
+                                    ["Red", "Green", "Blue", "Alpha"].into_iter().enumerate()
+                                {
+                                    ui.add(
+                                        egui::Slider::new(&mut draft.visual.color[i], 0.0..=1.0)
+                                            .text(label),
+                                    );
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Applied color");
+                                    let mut applied = source.visual.color;
+                                    ui.add_enabled_ui(false, |ui| {
+                                        ui.color_edit_button_rgba_unmultiplied(&mut applied);
+                                    });
+                                });
+                                if ui.button("Apply Color").clicked() {
+                                    source.visual.color = draft.visual.color;
+                                    ctx.request_repaint();
+                                }
+                            } else {
+                                if ui.button("Choose PNG image").clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("PNG", &["png"])
+                                        .pick_file()
+                                    {
+                                        draft.visual.image_path =
+                                            path.to_string_lossy().into_owned();
+                                    }
+                                }
+                                ui.label(&draft.visual.image_path);
+                                if ui.button("Clear image").clicked() {
+                                    draft.visual.image_path.clear();
+                                }
+                            }
+                            ui.checkbox(&mut draft.horizontal_enabled, "Horizontal");
+                            ui.checkbox(&mut draft.vertical_enabled, "Vertical");
+                            for (name, t) in [
+                                ("Horizontal transform", &mut draft.horizontal_transform),
+                                ("Vertical transform", &mut draft.vertical_transform),
+                            ] {
+                                ui.collapsing(name, |ui| {
+                                    for (label, value, range) in [
+                                        ("X", &mut t.x, -2.0..=2.0),
+                                        ("Y", &mut t.y, -2.0..=2.0),
+                                        ("Width", &mut t.width, 0.01..=4.0),
+                                        ("Height", &mut t.height, 0.01..=4.0),
+                                        ("Rotation °", &mut t.rotation, -360.0..=360.0),
+                                        ("Opacity", &mut t.opacity, 0.0..=1.0),
+                                    ] {
+                                        ui.add(egui::Slider::new(value, range).text(label));
+                                    }
+                                });
+                            }
+                            egui::ComboBox::from_id_salt("fit")
+                                .selected_text(match draft.visual.fit {
+                                    1 => "Fit",
+                                    2 => "Fill",
+                                    _ => "Stretch",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (i, n) in [(0, "Stretch"), (1, "Fit"), (2, "Fill")] {
+                                        ui.selectable_value(&mut draft.visual.fit, i, n);
+                                    }
+                                });
+                            let c = &mut draft.visual.crop;
+                            ui.add(egui::Slider::new(&mut c[0], 0.0..=0.99).text("Crop X"));
+                            ui.add(egui::Slider::new(&mut c[1], 0.0..=0.99).text("Crop Y"));
+                            let max_w = 1.0 - c[0];
+                            let max_h = 1.0 - c[1];
+                            c[2] = c[2].clamp(0.01, max_w.max(0.01));
+                            c[3] = c[3].clamp(0.01, max_h.max(0.01));
+                            ui.add(
+                                egui::Slider::new(&mut c[2], 0.01..=max_w.max(0.01))
+                                    .text("Crop width"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut c[3], 0.01..=max_h.max(0.01))
+                                    .text("Crop height"),
+                            );
+                            ui.checkbox(&mut draft.visual.circle, "Circular mask");
+                            ui.add(
+                                egui::Slider::new(&mut draft.visual.radius, 0.0..=0.5)
+                                    .text("Corner radius"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut draft.visual.border, 0.0..=0.5)
+                                    .text("Border"),
+                            );
+                            ui.color_edit_button_rgba_unmultiplied(&mut draft.visual.border_color);
+                            ui.separator();
+                            if ui.button("Apply Changes").clicked() {
+                                source.visual = draft.visual.clone();
+                                source.horizontal_enabled = draft.horizontal_enabled;
+                                source.vertical_enabled = draft.vertical_enabled;
+                                source.horizontal_transform = draft.horizontal_transform;
+                                source.vertical_transform = draft.vertical_transform;
+                                close = true;
+                                ctx.request_repaint();
+                            }
+                        });
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                let changed = previous != draft;
+                ctx.data_mut(|data| {
+                    if open && !close {
+                        if let Some(scene_id) = scene_id {
+                            data.insert_temp(
+                                draft_key,
+                                VisualDraft {
+                                    scene_id,
+                                    source: draft,
+                                },
+                            );
+                        }
+                    } else {
+                        data.remove::<VisualDraft>(draft_key);
+                    }
+                });
+                if changed || !open || close {
+                    ctx.request_repaint();
+                }
+            } else {
+                ctx.data_mut(|data| data.remove::<VisualDraft>(draft_key));
+            }
+        } else {
+            ctx.data_mut(|data| data.remove::<VisualDraft>(draft_key));
         }
 
         let selected_source = state.selected_source;
@@ -144,8 +307,9 @@ impl SourcesPanel {
 
         if let Some(id) = new_selection {
             state.selected_source = Some(id);
+            ctx.data_mut(|data| data.remove::<VisualDraft>(draft_key));
+            ctx.request_repaint();
         }
-
     }
 
     fn icon_button(ui: &mut Ui, icon: Icon, colors: &ThemeColors) -> egui::Response {

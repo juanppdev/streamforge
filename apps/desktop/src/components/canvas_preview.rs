@@ -17,7 +17,7 @@ impl CanvasPreview {
         available_size: Vec2,
         colors: &ThemeColors,
         texture_id: Option<TextureId>,
-    ) {
+    ) -> Rect {
         let (width, height) = canvas.fit_size(available_size.x, available_size.y);
 
         let size = Vec2::new(width, height);
@@ -25,7 +25,7 @@ impl CanvasPreview {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
         if !ui.is_rect_visible(rect) {
-            return;
+            return rect;
         }
 
         let painter = ui.painter_at(rect);
@@ -44,7 +44,7 @@ impl CanvasPreview {
                 StrokeKind::Inside,
             );
 
-            return;
+            return rect;
         }
 
         Self::draw_grid(ui, rect, colors);
@@ -81,6 +81,7 @@ impl CanvasPreview {
             FontId::proportional(Typography::SMALL),
             colors.text_muted,
         );
+        rect
     }
 
     fn draw_grid(ui: &Ui, rect: Rect, colors: &ThemeColors) {

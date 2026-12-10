@@ -1,0 +1,163 @@
+{
+  "stage": "B.5.32",
+  "status": "pending_retest",
+  "build": "Release",
+  "gpu": "AMD Radeon(TM) Graphics",
+  "horizontal": [
+    1280,
+    720
+  ],
+  "vertical": [
+    1080,
+    1920
+  ],
+  "reported_image_resolution": [
+    1280,
+    720
+  ],
+  "regression_reported_passed": 80,
+  "measurements": {
+    "baseline_normal": {
+      "ram_mib": 298.6,
+      "cpu_percent": 0.3,
+      "ui_hz": 12,
+      "active_mib": 11.43,
+      "textures": 2,
+      "buffers": 2
+    },
+    "baseline_low": {
+      "ram_mib": 298.6,
+      "cpu_percent": 0.2,
+      "ui_hz": 4,
+      "active_mib": 11.43,
+      "textures": 2,
+      "buffers": 2
+    },
+    "basic_normal": {
+      "ram_mib": 344.1,
+      "cpu_percent": 0.4,
+      "ui_hz": 12,
+      "active_mib": 26.71,
+      "textures": 3,
+      "buffers": 3,
+      "horizontal_submissions": [
+        2,
+        4
+      ],
+      "vertical_submissions": [
+        2,
+        4
+      ]
+    },
+    "basic_low": {
+      "ram_mib": 342.6,
+      "cpu_percent": 0.3,
+      "ui_hz": 4,
+      "active_mib": 26.71,
+      "textures": 3,
+      "buffers": 3
+    },
+    "advanced_normal": {
+      "ram_mib": 351.1,
+      "cpu_percent": 0.3,
+      "ui_hz": 12,
+      "active_mib": 27.67,
+      "textures": 5,
+      "buffers": 3,
+      "horizontal_submissions": [
+        52,
+        104
+      ],
+      "vertical_submissions": [
+        9,
+        9
+      ],
+      "cached_mib": 0,
+      "peak_mib": 27.67
+    },
+    "advanced_low": {
+      "ram_mib": 350.2,
+      "cpu_percent": 0.1,
+      "ui_hz": 4,
+      "active_mib": 27.67,
+      "textures": 5,
+      "buffers": 3
+    },
+    "editing_normal": {
+      "ram_mib": 308.2,
+      "cpu_percent": 4,
+      "ui_hz": 205,
+      "active_mib": 27.67,
+      "textures": 5,
+      "buffers": 3,
+      "horizontal_submissions": [
+        104,
+        108
+      ],
+      "vertical_submissions": [
+        108,
+        104
+      ],
+      "last_submission_ms": 0.16
+    },
+    "editing_low": {
+      "ram_mib": 307.2,
+      "cpu_percent": null,
+      "ui_hz": 139,
+      "active_mib": 27.67,
+      "textures": 5,
+      "buffers": 3,
+      "horizontal_submissions": [
+        108,
+        110
+      ],
+      "vertical_submissions": [
+        8,
+        15
+      ],
+      "last_submission_ms": 0.091
+    },
+    "stability_final": {
+      "ram_mib": 307.2,
+      "cpu_percent": 0.4,
+      "ui_hz": 12,
+      "active_mib": 26.71,
+      "textures": 4,
+      "buffers": 3,
+      "cached_mib": null,
+      "peak_mib": 27.67,
+      "allocations": 18,
+      "reuses": 4,
+      "evictions": 11,
+      "rejected": 0
+    },
+    "shared_dual": {
+      "active_mib": 26.71,
+      "textures": 5,
+      "buffers": 3,
+      "shared_source_textures": null
+    },
+    "shared_vertical_off": {
+      "active_mib": 18.8,
+      "textures": 3,
+      "buffers": 2,
+      "shared_source_textures": null
+    }
+  },
+  "resource_diagnostic": "PASSED",
+  "preview_cpu_readback": "Disabled",
+  "live_editing": "fluid_both_modes",
+  "user_observations": "None",
+  "review": [
+    "Advanced RAM exceeds 350 MiB in both modes",
+    "Static submissions increased",
+    "Normal editing vertical counter decreases; samples not comparable",
+    "Low power editing vertical counter increases",
+    "Resource counts and memory differ from expected scene configuration",
+    "Final active resources do not match empty baseline",
+    "UI Hz exceeds active target; not video FPS",
+    "Missing low power editing CPU and shared texture counts"
+  ],
+  "expected_basic_mib": 14.96878433227539,
+  "expected_advanced_mib": 29.03128433227539
+}

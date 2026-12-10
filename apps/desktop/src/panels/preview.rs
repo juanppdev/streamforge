@@ -12,12 +12,14 @@ pub struct PreviewPanel;
 impl PreviewPanel {
     pub fn show(
         ui: &mut Ui,
+        state: &mut crate::state::StudioState,
         horizontal: &Canvas,
         vertical: &Canvas,
         horizontal_texture: Option<TextureId>,
         vertical_texture: Option<TextureId>,
         colors: &ThemeColors,
     ) {
+        crate::scene_editor::toolbar(ui, state);
         let available = ui.available_size();
 
         let spacing = Spacing::LG;
@@ -47,13 +49,14 @@ impl PreviewPanel {
 
                     ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show_with_texture(
+                    let rect = CanvasPreview::show_with_texture(
                         ui,
                         horizontal,
                         Vec2::new(horizontal_width, height),
                         colors,
                         horizontal_texture,
                     );
+                    crate::scene_editor::show(ui, rect, state, horizontal.orientation);
                 });
 
                 ui.vertical(|ui| {
@@ -61,13 +64,14 @@ impl PreviewPanel {
 
                     ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show_with_texture(
+                    let rect = CanvasPreview::show_with_texture(
                         ui,
                         vertical,
                         Vec2::new(vertical_width, height),
                         colors,
                         vertical_texture,
                     );
+                    crate::scene_editor::show(ui, rect, state, vertical.orientation);
                 });
             });
         } else {
@@ -76,13 +80,14 @@ impl PreviewPanel {
 
                 ui.add_space(Spacing::XS);
 
-                CanvasPreview::show_with_texture(
+                let rect = CanvasPreview::show_with_texture(
                     ui,
                     horizontal,
                     Vec2::new(available.x, preview_height),
                     colors,
                     horizontal_texture,
                 );
+                crate::scene_editor::show(ui, rect, state, horizontal.orientation);
             });
         }
     }

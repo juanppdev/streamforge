@@ -26,8 +26,8 @@ pub use resources::{
 };
 
 pub use canvas_render::{
-    CanvasPipeline, CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, CanvasUniforms,
-    CanvasRenderer, HorizontalCanvasRenderer,
+    CanvasPipeline, CanvasRenderStats, CanvasRenderTarget, CanvasRenderer, CanvasTestPattern,
+    CanvasUniforms, HorizontalCanvasRenderer,
 };
 
 pub mod compositor;

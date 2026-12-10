@@ -18,10 +18,16 @@ use crate::screens::settings::SettingsTab;
 
 use streamforge_core::{CanvasOrientation, Resolution};
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use streamforge_renderer::{CanvasRenderTarget, CanvasRenderer};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
-enum RetiredCanvas { Target(CanvasRenderTarget), Full(CanvasRenderer) }
+enum RetiredCanvas {
+    Target(CanvasRenderTarget),
+    Full(CanvasRenderer),
+}
 
 use crate::gpu_preview::CanvasTextureRegistry;
 
@@ -152,10 +158,25 @@ impl StreamForgeApp {
             recovered = true;
             tracing::warn!("Invalid saved configuration; repairing video and scene data");
             snapshot.studio.video = Default::default();
-            if snapshot.studio.validate_structure().is_err() { snapshot.studio = Default::default(); }
+            if snapshot.studio.validate_structure().is_err() {
+                snapshot.studio = Default::default();
+            }
         }
-        for (w,h) in [(snapshot.studio.video.horizontal_width,snapshot.studio.video.horizontal_height),(snapshot.studio.video.vertical_width,snapshot.studio.video.vertical_height)] {
-            if !renderer.context().supports_texture_size(w,h) { recovered = true; snapshot.studio.video = Default::default(); break; }
+        for (w, h) in [
+            (
+                snapshot.studio.video.horizontal_width,
+                snapshot.studio.video.horizontal_height,
+            ),
+            (
+                snapshot.studio.video.vertical_width,
+                snapshot.studio.video.vertical_height,
+            ),
+        ] {
+            if !renderer.context().supports_texture_size(w, h) {
+                recovered = true;
+                snapshot.studio.video = Default::default();
+                break;
+            }
         }
         let mut config = EngineConfig::default();
 
@@ -208,9 +229,13 @@ impl StreamForgeApp {
             snapshot.studio.video.horizontal_height = Resolution::HD.height;
             renderer.initialize_horizontal_canvas(Resolution::HD)?;
         }
-        if recovered { snapshot.studio.notification = Some("Invalid settings recovered; review video and scene settings.".into()); }
+        if recovered {
+            snapshot.studio.notification =
+                Some("Invalid settings recovered; review video and scene settings.".into());
+        }
 
-        let mut canvas_texture_registry = CanvasTextureRegistry::new(render_state.clone(), CanvasOrientation::Horizontal);
+        let mut canvas_texture_registry =
+            CanvasTextureRegistry::new(render_state.clone(), CanvasOrientation::Horizontal);
 
         canvas_texture_registry.register(&renderer)?;
 
@@ -220,15 +245,21 @@ impl StreamForgeApp {
 
         vertical_canvas.enabled = snapshot.vertical_enabled;
 
-        let mut vertical_texture_registry = CanvasTextureRegistry::new(render_state.clone(), CanvasOrientation::Vertical);
+        let mut vertical_texture_registry =
+            CanvasTextureRegistry::new(render_state.clone(), CanvasOrientation::Vertical);
         if vertical_canvas.enabled {
-            match renderer.initialize_canvas(CanvasOrientation::Vertical, vertical_canvas.resolution) {
-                Ok(()) => { vertical_texture_registry.register(&renderer)?; }
+            match renderer
+                .initialize_canvas(CanvasOrientation::Vertical, vertical_canvas.resolution)
+            {
+                Ok(()) => {
+                    vertical_texture_registry.register(&renderer)?;
+                }
                 Err(error) => {
                     tracing::warn!(%error, "Vertical canvas disabled after initialization failure");
                     vertical_canvas.enabled = false;
                     config.vertical_enabled = false;
-                    snapshot.studio.notification = Some(format!("Vertical canvas unavailable: {error}"));
+                    snapshot.studio.notification =
+                        Some(format!("Vertical canvas unavailable: {error}"));
                 }
             }
         }
@@ -442,17 +473,29 @@ impl StreamForgeApp {
             });
     }
 
-    fn sync_video_settings(&mut self) {
-        if let Err(e)=self.composition.sync(&self.studio,&mut self.renderer,self.vertical_canvas.enabled) { self.studio.notification=Some(format!("Composition: {e}")); }
+    fn sync_video_settings(&mut self, ctx: &Context) {
+        let draft = crate::panels::sources::live_draft(ctx, &self.studio);
+        let editor_draft = crate::scene_editor::draft(ctx, &self.studio);
+        if let Err(e) = self.composition.sync(
+            &self.studio,
+            &mut self.renderer,
+            self.vertical_canvas.enabled,
+            draft.as_ref().map(|d| &d.source).or(editor_draft.as_ref()),
+        ) {
+            self.studio.notification = Some(format!("Composition: {e}"));
+        }
 
         let vertical_resolution = Resolution::new(
             self.studio.video.vertical_width,
             self.studio.video.vertical_height,
         );
 
-        if let Err(error) = self.sync_vertical_canvas(self.vertical_canvas.enabled, vertical_resolution) {
+        if let Err(error) =
+            self.sync_vertical_canvas(self.vertical_canvas.enabled, vertical_resolution)
+        {
             self.studio.notification = Some(format!("Vertical canvas: {error}"));
-            self.vertical_canvas.enabled = self.renderer.canvas(CanvasOrientation::Vertical).is_some();
+            self.vertical_canvas.enabled =
+                self.renderer.canvas(CanvasOrientation::Vertical).is_some();
             self.studio.video.vertical_width = self.vertical_canvas.resolution.width;
             self.studio.video.vertical_height = self.vertical_canvas.resolution.height;
         }
@@ -466,7 +509,9 @@ impl StreamForgeApp {
         config.horizontal.bitrate = self.studio.video.bitrate_kbps;
         config.vertical.bitrate = self.studio.video.bitrate_kbps;
         config.vertical_enabled = self.vertical_canvas.enabled;
-        if let Err(error) = self.engine.update_config(config) { tracing::warn!(%error, "Engine config rejected"); }
+        if let Err(error) = self.engine.update_config(config) {
+            tracing::warn!(%error, "Engine config rejected");
+        }
     }
 
     fn refresh_storage_info(&mut self) {
@@ -492,6 +537,7 @@ impl StreamForgeApp {
 
         self.layout = snapshot.layout;
 
+        crate::scene_editor::clear(ctx);
         self.studio = snapshot.studio;
 
         self.low_power_mode = snapshot.low_power_mode;
@@ -588,7 +634,9 @@ impl StreamForgeApp {
                 let store = self.autosave.store();
 
                 anyhow::ensure!(
-                    path.as_path() != store.primary_path() && path.as_path() != store.backup_path() && path != store.manual_backup_path(),
+                    path.as_path() != store.primary_path()
+                        && path.as_path() != store.backup_path()
+                        && path != store.manual_backup_path(),
                     "Select an external export file"
                 );
 
@@ -612,7 +660,8 @@ impl StreamForgeApp {
 
                 Self::validate_imported_snapshot(&mut snapshot)?;
 
-                self.pending_snapshot = Some((snapshot, "Configuration imported successfully.".into()));
+                self.pending_snapshot =
+                    Some((snapshot, "Configuration imported successfully.".into()));
                 ctx.request_repaint();
                 Ok(None)
             }
@@ -762,7 +811,9 @@ impl StreamForgeApp {
     }
 
     fn update_gpu_resources(&mut self) {
-        if self.resource_low_power_mode != self.low_power_mode && Instant::now() >= self.budget_retry_at {
+        if self.resource_low_power_mode != self.low_power_mode
+            && Instant::now() >= self.budget_retry_at
+        {
             let budget = if self.low_power_mode {
                 MemoryBudget::low_power()
             } else {
@@ -807,9 +858,12 @@ impl StreamForgeApp {
     fn retire_canvas(&mut self, resource: RetiredCanvas) {
         let completed = Arc::new(AtomicBool::new(false));
         let signal = completed.clone();
-        self.renderer.context().queue().on_submitted_work_done(move || {
-            signal.store(true, Ordering::Release);
-        });
+        self.renderer
+            .context()
+            .queue()
+            .on_submitted_work_done(move || {
+                signal.store(true, Ordering::Release);
+            });
         self.retired_canvas_targets.push((resource, completed));
     }
 
@@ -817,11 +871,19 @@ impl StreamForgeApp {
         self.resize_oriented_preview(CanvasOrientation::Horizontal, resolution)
     }
 
-    fn resize_oriented_preview(&mut self, orientation: CanvasOrientation, resolution: Resolution) -> Result<()> {
+    fn resize_oriented_preview(
+        &mut self,
+        orientation: CanvasOrientation,
+        resolution: Resolution,
+    ) -> Result<()> {
         if let Some(previous) = self.renderer.resize_canvas(orientation, resolution)? {
             let result = match orientation {
-                CanvasOrientation::Horizontal => self.canvas_texture_registry.replace(&self.renderer),
-                CanvasOrientation::Vertical => self.vertical_texture_registry.replace(&self.renderer),
+                CanvasOrientation::Horizontal => {
+                    self.canvas_texture_registry.replace(&self.renderer)
+                }
+                CanvasOrientation::Vertical => {
+                    self.vertical_texture_registry.replace(&self.renderer)
+                }
             };
             // Preserve tracking even if registry replacement fails. Unregister the old view before retirement.
             if result.is_err() {
@@ -843,8 +905,14 @@ impl StreamForgeApp {
     fn sync_vertical_canvas(&mut self, enabled: bool, resolution: Resolution) -> Result<()> {
         let orientation = CanvasOrientation::Vertical;
         CanvasRenderer::validate_oriented(resolution, orientation)?;
-        if !self.renderer.context().supports_texture_size(resolution.width, resolution.height) {
-            return Err(StreamForgeError::Rendering("Vertical resolution exceeds GPU limits".into()));
+        if !self
+            .renderer
+            .context()
+            .supports_texture_size(resolution.width, resolution.height)
+        {
+            return Err(StreamForgeError::Rendering(
+                "Vertical resolution exceeds GPU limits".into(),
+            ));
         }
         if !enabled {
             self.vertical_texture_registry.unregister();
@@ -877,49 +945,89 @@ impl StreamForgeApp {
     }
 
     fn update_horizontal_gpu_canvas(&mut self) -> Result<()> {
-        let requested = Resolution::new(self.studio.video.horizontal_width, self.studio.video.horizontal_height);
+        let requested = Resolution::new(
+            self.studio.video.horizontal_width,
+            self.studio.video.horizontal_height,
+        );
         self.resize_preview(requested)?;
-        if !self.canvas_texture_registry.is_registered() { self.canvas_texture_registry.register(&self.renderer)?; }
+        if !self.canvas_texture_registry.is_registered() {
+            self.canvas_texture_registry.register(&self.renderer)?;
+        }
         self.renderer.render_horizontal_canvas()?;
         Ok(())
     }
 
     fn release_retired_canvas_targets(&mut self) {
-        if self.retired_canvas_targets.is_empty() { return; }
-        if let Err(error) = self.renderer.context().device().poll(eframe::egui_wgpu::wgpu::PollType::Poll) {
+        if self.retired_canvas_targets.is_empty() {
+            return;
+        }
+        if let Err(error) = self
+            .renderer
+            .context()
+            .device()
+            .poll(eframe::egui_wgpu::wgpu::PollType::Poll)
+        {
             tracing::error!(%error, "GPU retirement poll failed");
             return;
         }
         let mut i = 0;
         while i < self.retired_canvas_targets.len() {
-            if self.retired_canvas_targets[i].1.load(std::sync::atomic::Ordering::Acquire) {
+            if self.retired_canvas_targets[i]
+                .1
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
                 let (target, _) = self.retired_canvas_targets.swap_remove(i);
-                if let Err(error) = self.release_retired_resource(target) { tracing::error!(%error, "Target release failed"); }
-            } else { i += 1; }
+                if let Err(error) = self.release_retired_resource(target) {
+                    tracing::error!(%error, "Target release failed");
+                }
+            } else {
+                i += 1;
+            }
         }
     }
 
     fn apply_pending_snapshot(&mut self, ctx: &Context) {
-        let Some((mut snapshot, message)) = self.pending_snapshot.take() else { return; };
+        let Some((mut snapshot, message)) = self.pending_snapshot.take() else {
+            return;
+        };
         let result = (|| -> anyhow::Result<()> {
             Self::validate_imported_snapshot(&mut snapshot)?;
             let v = &snapshot.studio.video;
-            for (w,h) in [(v.horizontal_width,v.horizontal_height),(v.vertical_width,v.vertical_height)] {
-                anyhow::ensure!(self.renderer.context().supports_texture_size(w,h), "Resolution exceeds GPU limits");
+            for (w, h) in [
+                (v.horizontal_width, v.horizontal_height),
+                (v.vertical_width, v.vertical_height),
+            ] {
+                anyhow::ensure!(
+                    self.renderer.context().supports_texture_size(w, h),
+                    "Resolution exceeds GPU limits"
+                );
             }
             let previous_horizontal = self.horizontal_canvas.resolution;
-            self.resize_preview(Resolution::new(v.horizontal_width,v.horizontal_height))?;
-            if let Err(error) = self.sync_vertical_canvas(snapshot.vertical_enabled, Resolution::new(v.vertical_width,v.vertical_height)) {
-                if let Err(rollback) = self.resize_preview(previous_horizontal) { tracing::error!(%rollback, "Horizontal rollback failed"); }
+            self.resize_preview(Resolution::new(v.horizontal_width, v.horizontal_height))?;
+            if let Err(error) = self.sync_vertical_canvas(
+                snapshot.vertical_enabled,
+                Resolution::new(v.vertical_width, v.vertical_height),
+            ) {
+                if let Err(rollback) = self.resize_preview(previous_horizontal) {
+                    tracing::error!(%rollback, "Horizontal rollback failed");
+                }
                 return Err(error.into());
             }
+            ctx.data_mut(|data| {
+                data.remove::<crate::panels::sources::VisualDraft>(
+                    crate::panels::sources::visual_draft_key(),
+                )
+            });
             self.apply_settings_snapshot(ctx, snapshot);
-            self.sync_video_settings();
+            self.sync_video_settings(ctx);
             let confirmed = self.create_settings_snapshot();
             self.autosave.force_save(&confirmed)?;
             Ok(())
         })();
-        self.studio.notification = Some(match result { Ok(()) => message, Err(e) => format!("Configuration operation failed: {e}") });
+        self.studio.notification = Some(match result {
+            Ok(()) => message,
+            Err(e) => format!("Configuration operation failed: {e}"),
+        });
         self.refresh_storage_info();
     }
 
@@ -996,7 +1104,9 @@ impl StreamForgeApp {
         }
 
         if let Some(canvas) = self.renderer.take_canvas(CanvasOrientation::Vertical) {
-            if let Err(error) = self.renderer.release_retired_canvas(canvas) { tracing::error!(%error, "Vertical shutdown failed"); }
+            if let Err(error) = self.renderer.release_retired_canvas(canvas) {
+                tracing::error!(%error, "Vertical shutdown failed");
+            }
         }
         self.renderer.clear_resource_cache();
         tracing::info!("Dual GPU canvas shutdown completed");
@@ -1015,7 +1125,7 @@ impl App for StreamForgeApp {
 
         self.render_status_bar(ctx);
 
-        self.sync_video_settings();
+        self.sync_video_settings(ctx);
 
         let settings_was_open = self.studio.show_settings;
 

@@ -58,6 +58,7 @@ impl StudioPanel {
 
                 Self::render_preview(
                     ui,
+                    state,
                     &geometry,
                     horizontal,
                     vertical,
@@ -76,6 +77,7 @@ impl StudioPanel {
 
     fn render_preview(
         ui: &mut Ui,
+        state: &mut StudioState,
         geometry: &StudioGeometry,
         horizontal: &Canvas,
         vertical: &Canvas,
@@ -86,6 +88,7 @@ impl StudioPanel {
         PanelCard::show_at(ui, "Program Preview", geometry.preview, colors, |ui| {
             PreviewPanel::show(
                 ui,
+                state,
                 horizontal,
                 vertical,
                 horizontal_texture,

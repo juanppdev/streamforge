@@ -51,7 +51,7 @@ impl SourceKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SourceTransform {
     pub x: f32,
     pub y: f32,
@@ -74,7 +74,7 @@ impl Default for SourceTransform {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Source {
     pub id: u64,
     pub name: String,
@@ -86,7 +86,8 @@ pub struct Source {
     pub horizontal_enabled: bool,
     pub vertical_enabled: bool,
 
-    #[serde(default)] pub visual: VisualSettings,
+    #[serde(default)]
+    pub visual: VisualSettings,
     pub horizontal_transform: SourceTransform,
     pub vertical_transform: SourceTransform,
 }
@@ -111,10 +112,29 @@ impl Source {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VisualSettings {
-    pub color: [f32;4], pub image_path: String, pub fit: u8, pub crop: [f32;4],
-    pub circle: bool, pub radius: f32, pub border: f32, pub border_color: [f32;4],
+    pub color: [f32; 4],
+    pub image_path: String,
+    pub fit: u8,
+    pub crop: [f32; 4],
+    pub circle: bool,
+    pub radius: f32,
+    pub border: f32,
+    pub border_color: [f32; 4],
 }
-impl Default for VisualSettings { fn default()->Self {Self{color:[0.25,0.45,0.85,1.],image_path:String::new(),fit:0,crop:[0.,0.,1.,1.],circle:false,radius:0.,border:0.,border_color:[1.;4]}} }
+impl Default for VisualSettings {
+    fn default() -> Self {
+        Self {
+            color: [0.25, 0.45, 0.85, 1.],
+            image_path: String::new(),
+            fit: 0,
+            crop: [0., 0., 1., 1.],
+            circle: false,
+            radius: 0.,
+            border: 0.,
+            border_color: [1.; 4],
+        }
+    }
+}
