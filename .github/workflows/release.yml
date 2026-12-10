@@ -1,0 +1,52 @@
+name: Windows Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Verify tag
+        shell: pwsh
+        run: |
+          $m = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { throw 'metadata failed' }
+          $v = ($m | ConvertFrom-Json).packages | Where-Object name -eq 'streamforge-desktop' | Select-Object -ExpandProperty version
+          if ($env:GITHUB_REF_NAME -cne "v$v") { throw 'Tag/version mismatch' }
+      - name: Install Inno Setup
+        run: choco install innosetup --version=6.4.3 -y --no-progress
+      - name: Build distribution
+        shell: pwsh
+        run: ./scripts/build-release.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "StreamForge $GITHUB_REF_NAME" --generate-notes "${args[@]}"

@@ -2930,15 +2930,15 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "streamforge-audio"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 
 [[package]]
 name = "streamforge-capture"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 
 [[package]]
 name = "streamforge-core"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2946,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "streamforge-desktop"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2967,11 +2967,11 @@ dependencies = [
 
 [[package]]
 name = "streamforge-encoder"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 
 [[package]]
 name = "streamforge-engine"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 dependencies = [
  "streamforge-core",
  "tracing",
@@ -2979,11 +2979,11 @@ dependencies = [
 
 [[package]]
 name = "streamforge-multichat"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 
 [[package]]
 name = "streamforge-renderer"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 dependencies = [
  "streamforge-core",
  "tracing",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "streamforge-settings"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 dependencies = [
  "directories",
  "keyring",
@@ -3005,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "streamforge-streaming"
-version = "0.1.0"
+version = "0.1.0-alpha.6"
 
 [[package]]
 name = "strum"

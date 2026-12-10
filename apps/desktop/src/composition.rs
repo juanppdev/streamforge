@@ -91,7 +91,7 @@ impl SceneComposition {
                     l.rotation = t.rotation;
                     l.opacity = t.opacity;
                     let v = &source.visual;
-                    l.crop = v.crop;
+                    l.crop = source.crop(i == 1);
                     l.fit = match v.fit {
                         1 => Fit::Fit,
                         2 => Fit::Fill,
