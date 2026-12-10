@@ -8,3 +8,5 @@ authors.workspace = true
 streamforge-core.workspace = true
 
 wgpu.workspace = true
+
+tracing.workspace = true

@@ -8,7 +8,9 @@ use streamforge_core::{Result, StreamForgeError};
 
 use streamforge_engine::{EngineConfig, StreamForgeEngine};
 
-use streamforge_renderer::{Canvas, GpuInfo};
+use streamforge_renderer::{Canvas, ForgeRenderer, GpuContext, GpuInfo};
+
+use crate::screens::renderer_diagnostics::RendererDiagnosticsScreen;
 
 use streamforge_settings::{LoadSource, SettingsStore};
 
@@ -54,6 +56,12 @@ pub struct StreamForgeApp {
     storage_info: StorageInfo,
 
     storage_confirmation: Option<StorageAction>,
+
+    renderer: ForgeRenderer,
+
+    show_renderer_diagnostics: bool,
+
+    renderer_diagnostic_error: Option<String>,
 }
 
 impl StreamForgeApp {
@@ -82,7 +90,17 @@ impl StreamForgeApp {
             StreamForgeError::Rendering("WGPU render state is unavailable".into())
         })?;
 
-        let gpu_info = GpuInfo::from_adapter(&render_state.adapter);
+        let gpu_context = GpuContext::new(
+            &render_state.adapter,
+            &render_state.device,
+            &render_state.queue,
+        );
+
+        let mut renderer = ForgeRenderer::new(gpu_context);
+
+        renderer.initialize()?;
+
+        let gpu_info = renderer.context().info().clone();
 
         tracing::info!(
             gpu = %gpu_info.name,
@@ -94,7 +112,43 @@ impl StreamForgeApp {
             "Graphics adapter initialized"
         );
 
-        let config = EngineConfig::default();
+        let mut config = EngineConfig::default();
+
+        let video = &snapshot.studio.video;
+
+        config.horizontal.resolution =
+            streamforge_core::Resolution::new(video.horizontal_width, video.horizontal_height);
+
+        config.horizontal.fps = video.fps;
+
+        config.horizontal.bitrate = video.bitrate_kbps;
+
+        config.vertical.resolution =
+            streamforge_core::Resolution::new(video.vertical_width, video.vertical_height);
+
+        config.vertical.fps = video.fps;
+
+        config.vertical.bitrate = video.bitrate_kbps;
+
+        config.vertical_enabled = snapshot.vertical_enabled;
+
+        for settings in [&config.horizontal, &config.vertical] {
+            if !settings.is_valid() {
+                return Err(StreamForgeError::InvalidConfiguration(
+                    "Invalid saved video settings".into(),
+                ));
+            }
+
+            if !renderer
+                .context()
+                .supports_texture_size(settings.resolution.width, settings.resolution.height)
+            {
+                return Err(StreamForgeError::Rendering(format!(
+                    "Resolution {} x {} exceeds GPU limits",
+                    settings.resolution.width, settings.resolution.height,
+                )));
+            }
+        }
 
         let mut horizontal_canvas = Canvas::horizontal();
 
@@ -138,6 +192,12 @@ impl StreamForgeApp {
             storage_info: StorageInfo::default(),
 
             storage_confirmation: None,
+
+            renderer,
+
+            show_renderer_diagnostics: false,
+
+            renderer_diagnostic_error: None,
         })
     }
 
@@ -574,6 +634,19 @@ impl StreamForgeApp {
             self.handle_storage_action(ctx, action);
         }
     }
+
+    fn render_renderer_diagnostics(&mut self, ctx: &Context) {
+        if ctx.input(|input| input.key_pressed(egui::Key::F8)) {
+            self.show_renderer_diagnostics = !self.show_renderer_diagnostics;
+        }
+
+        RendererDiagnosticsScreen::show(
+            ctx,
+            &mut self.show_renderer_diagnostics,
+            &mut self.renderer,
+            &mut self.renderer_diagnostic_error,
+        );
+    }
 }
 
 impl App for StreamForgeApp {
@@ -617,6 +690,8 @@ impl App for StreamForgeApp {
         }
 
         self.render_storage_confirmation(ctx);
+
+        self.render_renderer_diagnostics(ctx);
 
         self.update_persistence(ctx);
 

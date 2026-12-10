@@ -2985,6 +2985,7 @@ name = "streamforge-renderer"
 version = "0.1.0"
 dependencies = [
  "streamforge-core",
+ "tracing",
  "wgpu",
 ]
 
