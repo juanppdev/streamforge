@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use eframe::{App, CreationContext, Frame};
 
 use egui::{CentralPanel, Context, TopBottomPanel};
@@ -10,7 +8,7 @@ use streamforge_engine::{EngineConfig, StreamForgeEngine};
 
 use streamforge_renderer::{Canvas, ForgeRenderer, GpuContext, GpuInfo};
 
-use crate::screens::renderer_diagnostics::RendererDiagnosticsScreen;
+use crate::screens::renderer_diagnostics::{RendererDiagnosticsScreen, RendererDiagnosticsTab};
 
 use streamforge_settings::{LoadSource, SettingsStore};
 
@@ -27,6 +25,10 @@ use crate::{
     state::StudioState,
     theme::{Spacing, ThemeManager},
 };
+
+use std::time::{Duration, Instant};
+
+use streamforge_renderer::MemoryBudget;
 
 pub struct StreamForgeApp {
     engine: StreamForgeEngine,
@@ -62,6 +64,14 @@ pub struct StreamForgeApp {
     show_renderer_diagnostics: bool,
 
     renderer_diagnostic_error: Option<String>,
+
+    renderer_diagnostics_tab: RendererDiagnosticsTab,
+
+    resource_diagnostic_error: Option<String>,
+
+    last_resource_cleanup: Instant,
+
+    resource_low_power_mode: bool,
 }
 
 impl StreamForgeApp {
@@ -99,6 +109,12 @@ impl StreamForgeApp {
         let mut renderer = ForgeRenderer::new(gpu_context);
 
         renderer.initialize()?;
+
+        let resource_low_power_mode = snapshot.low_power_mode;
+
+        if resource_low_power_mode {
+            renderer.set_memory_budget(MemoryBudget::low_power())?;
+        }
 
         let gpu_info = renderer.context().info().clone();
 
@@ -198,6 +214,14 @@ impl StreamForgeApp {
             show_renderer_diagnostics: false,
 
             renderer_diagnostic_error: None,
+
+            renderer_diagnostics_tab: RendererDiagnosticsTab::default(),
+
+            resource_diagnostic_error: None,
+
+            last_resource_cleanup: Instant::now(),
+
+            resource_low_power_mode,
         })
     }
 
@@ -645,7 +669,54 @@ impl StreamForgeApp {
             &mut self.show_renderer_diagnostics,
             &mut self.renderer,
             &mut self.renderer_diagnostic_error,
+            &mut self.renderer_diagnostics_tab,
+            &mut self.resource_diagnostic_error,
         );
+    }
+
+    fn update_gpu_resources(&mut self) {
+        if self.resource_low_power_mode != self.low_power_mode {
+            let budget = if self.low_power_mode {
+                MemoryBudget::low_power()
+            } else {
+                MemoryBudget::default()
+            };
+
+            match self.renderer.set_memory_budget(budget) {
+                Ok(()) => {
+                    self.resource_low_power_mode = self.low_power_mode;
+
+                    tracing::info!(
+                        low_power = self.low_power_mode,
+                        cache_limit = budget.max_cached_bytes,
+                        "GPU memory budget updated"
+                    );
+                }
+
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        "Failed to update GPU memory budget"
+                    );
+
+                    // Evitar reintentos y logs
+                    // en cada actualización de UI.
+                    self.resource_low_power_mode = self.low_power_mode;
+                }
+            }
+        }
+
+        if self.last_resource_cleanup.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+
+        self.last_resource_cleanup = Instant::now();
+
+        if self.renderer.resource_stats().cached_bytes() == 0 {
+            return;
+        }
+
+        self.renderer.cleanup_resources();
     }
 }
 
@@ -690,6 +761,8 @@ impl App for StreamForgeApp {
         }
 
         self.render_storage_confirmation(ctx);
+
+        self.update_gpu_resources();
 
         self.render_renderer_diagnostics(ctx);
 

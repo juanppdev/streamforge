@@ -2,6 +2,10 @@ use std::time::Instant;
 
 use streamforge_core::{Result, StreamForgeError};
 
+use crate::resources::{
+    GpuResourceManager, MemoryBudget, ResourceDiagnosticReport, ResourceDiagnostics, ResourceStats,
+};
+
 use crate::{
     context::GpuContext,
     diagnostics::{DiagnosticReport, GpuDiagnostics},
@@ -27,10 +31,16 @@ pub struct ForgeRenderer {
     diagnostic_report: Option<DiagnosticReport>,
 
     stats: RendererStats,
+
+    resources: GpuResourceManager,
+
+    resource_diagnostic_report: Option<ResourceDiagnosticReport>,
 }
 
 impl ForgeRenderer {
     pub fn new(context: GpuContext) -> Self {
+        let resources = GpuResourceManager::new(context.clone());
+
         Self {
             context,
 
@@ -41,6 +51,10 @@ impl ForgeRenderer {
             diagnostic_report: None,
 
             stats: RendererStats::default(),
+
+            resources,
+
+            resource_diagnostic_report: None,
         }
     }
 
@@ -139,5 +153,51 @@ impl ForgeRenderer {
 
     pub fn diagnostic_report(&self) -> Option<&DiagnosticReport> {
         self.diagnostic_report.as_ref()
+    }
+
+    pub fn resources(&self) -> &GpuResourceManager {
+        &self.resources
+    }
+
+    pub fn resources_mut(&mut self) -> &mut GpuResourceManager {
+        &mut self.resources
+    }
+
+    pub fn resource_stats(&self) -> ResourceStats {
+        self.resources.stats()
+    }
+
+    pub fn memory_budget(&self) -> MemoryBudget {
+        self.resources.budget()
+    }
+
+    pub fn set_memory_budget(&mut self, budget: MemoryBudget) -> Result<()> {
+        self.resources.set_budget(budget)
+    }
+
+    pub fn cleanup_resources(&mut self) {
+        self.resources.cleanup_expired();
+    }
+
+    pub fn clear_resource_cache(&mut self) {
+        self.resources.clear_cached();
+    }
+
+    pub fn resource_diagnostic_report(&self) -> Option<&ResourceDiagnosticReport> {
+        self.resource_diagnostic_report.as_ref()
+    }
+
+    pub fn run_resource_diagnostic(&mut self) -> Result<ResourceDiagnosticReport> {
+        self.resource_diagnostic_report = None;
+
+        if !self.is_ready() {
+            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
+        }
+
+        let report = ResourceDiagnostics::run(&mut self.resources)?;
+
+        self.resource_diagnostic_report = Some(report.clone());
+
+        Ok(report)
     }
 }

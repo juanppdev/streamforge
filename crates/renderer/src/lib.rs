@@ -4,6 +4,7 @@ pub mod diagnostics;
 pub mod gpu;
 pub mod pipeline;
 pub mod renderer;
+pub mod resources;
 pub mod stats;
 
 pub use canvas::Canvas;
@@ -17,3 +18,8 @@ pub use gpu::GpuInfo;
 pub use renderer::{ForgeRenderer, RendererState};
 
 pub use stats::RendererStats;
+
+pub use resources::{
+    BufferSpec, GpuResourceManager, MIB, MemoryBudget, PoolStats, ResourceDiagnosticReport,
+    ResourceDiagnostics, ResourceId, ResourceStats, TextureFormat, TextureSpec,
+};

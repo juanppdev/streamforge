@@ -2,6 +2,16 @@ use egui::{Color32, Context, RichText, Window};
 
 use streamforge_renderer::{ForgeRenderer, RendererState};
 
+use crate::screens::resource_diagnostics::ResourceDiagnosticsScreen;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RendererDiagnosticsTab {
+    #[default]
+    Gpu,
+
+    Resources,
+}
+
 pub struct RendererDiagnosticsScreen;
 
 impl RendererDiagnosticsScreen {
@@ -10,6 +20,8 @@ impl RendererDiagnosticsScreen {
         open: &mut bool,
         renderer: &mut ForgeRenderer,
         error_message: &mut Option<String>,
+        tab: &mut RendererDiagnosticsTab,
+        resource_error: &mut Option<String>,
     ) {
         if !*open {
             return;
@@ -23,6 +35,24 @@ impl RendererDiagnosticsScreen {
             .default_width(420.0)
             .resizable(true)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(tab, RendererDiagnosticsTab::Gpu, "GPU Diagnostics");
+
+                    ui.selectable_value(tab, RendererDiagnosticsTab::Resources, "Resources");
+                });
+
+                ui.separator();
+
+                if *tab == RendererDiagnosticsTab::Resources {
+                    egui::ScrollArea::vertical()
+                        .max_height(560.0)
+                        .show(ui, |ui| {
+                            ResourceDiagnosticsScreen::show(ui, renderer, resource_error);
+                        });
+
+                    return;
+                }
+
                 let state = renderer.state();
 
                 let status_color = match state {
