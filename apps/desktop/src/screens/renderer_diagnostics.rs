@@ -4,12 +4,16 @@ use streamforge_renderer::{ForgeRenderer, RendererState};
 
 use crate::screens::resource_diagnostics::ResourceDiagnosticsScreen;
 
+use crate::screens::canvas_diagnostics::CanvasDiagnosticsScreen;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RendererDiagnosticsTab {
     #[default]
     Gpu,
 
     Resources,
+
+    Canvas,
 }
 
 pub struct RendererDiagnosticsScreen;
@@ -48,6 +52,16 @@ impl RendererDiagnosticsScreen {
                         .max_height(560.0)
                         .show(ui, |ui| {
                             ResourceDiagnosticsScreen::show(ui, renderer, resource_error);
+                        });
+
+                    return;
+                }
+
+                if *tab == RendererDiagnosticsTab::Canvas {
+                    egui::ScrollArea::vertical()
+                        .max_height(560.0)
+                        .show(ui, |ui| {
+                            CanvasDiagnosticsScreen::show(ui, renderer);
                         });
 
                     return;
@@ -154,6 +168,14 @@ impl RendererDiagnosticsScreen {
                 ui.heading("Renderer Statistics");
 
                 let stats = renderer.stats();
+
+                ui.horizontal(|ui| {
+                    ui.selectable_value(tab, RendererDiagnosticsTab::Gpu, "GPU");
+
+                    ui.selectable_value(tab, RendererDiagnosticsTab::Resources, "Resources");
+
+                    ui.selectable_value(tab, RendererDiagnosticsTab::Canvas, "Canvas");
+                });
 
                 egui::Grid::new("renderer_statistics")
                     .num_columns(2)

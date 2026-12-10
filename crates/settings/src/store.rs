@@ -237,14 +237,16 @@ impl SettingsStore {
         Ok(data)
     }
 
+    pub fn manual_backup_path(&self) -> PathBuf { self.config_directory().join("settings.manual-backup.json") }
+
     pub fn create_backup<T>(&self, data: &T) -> Result<()>
     where
         T: Serialize,
     {
-        self.export(&self.backup, data)?;
+        self.export(&self.manual_backup_path(), data)?;
 
         tracing::info!(
-            path = %self.backup.display(),
+            path = %self.manual_backup_path().display(),
             "Manual backup created"
         );
 
@@ -255,7 +257,8 @@ impl SettingsStore {
     where
         T: DeserializeOwned,
     {
-        self.read_file::<T>(&self.backup)
+        let manual = self.manual_backup_path();
+        if manual.exists() { self.read_file::<T>(&manual) } else { self.read_file::<T>(&self.backup) }
     }
 
     pub fn config_directory(&self) -> &Path {
@@ -267,7 +270,7 @@ impl SettingsStore {
     }
 
     pub fn backup_exists(&self) -> bool {
-        self.backup.is_file()
+        self.manual_backup_path().is_file() || self.backup.is_file()
     }
 
     pub fn primary_size(&self) -> Option<u64> {
@@ -277,7 +280,7 @@ impl SettingsStore {
     }
 
     pub fn backup_size(&self) -> Option<u64> {
-        std::fs::metadata(&self.backup)
+        std::fs::metadata(if self.manual_backup_path().exists() { self.manual_backup_path() } else { self.backup.clone() })
             .ok()
             .map(|metadata| metadata.len())
     }
@@ -454,5 +457,20 @@ mod tests {
         let contents = std::fs::read_to_string(store.primary_path()).unwrap();
 
         assert_eq!(contents, original);
+    }
+}
+
+#[cfg(test)]
+mod stabilization_tests {
+    use super::*;
+    #[test]
+    fn manual_backup_survives_automatic_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("settings.json"), dir.path().join("settings.backup.json"));
+        store.save(&1u32).unwrap();
+        store.create_backup(&1u32).unwrap();
+        store.save(&2u32).unwrap();
+        store.save(&3u32).unwrap();
+        assert_eq!(store.load_backup::<u32>().unwrap(), 1);
     }
 }

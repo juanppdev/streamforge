@@ -1,4 +1,5 @@
 pub mod canvas;
+pub mod canvas_render;
 pub mod context;
 pub mod diagnostics;
 pub mod gpu;
@@ -22,4 +23,9 @@ pub use stats::RendererStats;
 pub use resources::{
     BufferSpec, GpuResourceManager, MIB, MemoryBudget, PoolStats, ResourceDiagnosticReport,
     ResourceDiagnostics, ResourceId, ResourceStats, TextureFormat, TextureSpec,
+};
+
+pub use canvas_render::{
+    CanvasPipeline, CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, CanvasUniforms,
+    HorizontalCanvasRenderer,
 };

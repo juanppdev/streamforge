@@ -1,5 +1,6 @@
 mod app;
 mod components;
+mod gpu_preview;
 mod layout;
 mod panels;
 mod performance;
@@ -49,11 +50,6 @@ fn main() -> Result<()> {
 
     snapshot.normalize();
 
-    if source != LoadSource::Primary {
-        store.save(&snapshot)?;
-
-        tracing::info!("Initial configuration saved");
-    }
 
     match source {
         LoadSource::Primary => {
@@ -79,7 +75,7 @@ fn main() -> Result<()> {
                 cc,
                 snapshot,
                 store,
-                LoadSource::Primary,
+                source,
             )?))
         }),
     )

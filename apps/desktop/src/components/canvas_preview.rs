@@ -1,4 +1,4 @@
-use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, Vec2};
 
 use streamforge_renderer::Canvas;
 
@@ -8,6 +8,16 @@ pub struct CanvasPreview;
 
 impl CanvasPreview {
     pub fn show(ui: &mut Ui, canvas: &Canvas, available_size: Vec2, colors: &ThemeColors) {
+        Self::show_with_texture(ui, canvas, available_size, colors, None);
+    }
+
+    pub fn show_with_texture(
+        ui: &mut Ui,
+        canvas: &Canvas,
+        available_size: Vec2,
+        colors: &ThemeColors,
+        texture_id: Option<TextureId>,
+    ) {
         let (width, height) = canvas.fit_size(available_size.x, available_size.y);
 
         let size = Vec2::new(width, height);
@@ -22,12 +32,27 @@ impl CanvasPreview {
 
         painter.rect_filled(rect, 6.0, colors.canvas);
 
+        if let Some(texture_id) = texture_id {
+            let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+
+            painter.image(texture_id, rect, uv, Color32::WHITE);
+
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.0_f32, colors.border),
+                StrokeKind::Inside,
+            );
+
+            return;
+        }
+
         Self::draw_grid(ui, rect, colors);
 
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.0, colors.border),
+            Stroke::new(1.0_f32, colors.border),
             StrokeKind::Inside,
         );
 
@@ -61,7 +86,7 @@ impl CanvasPreview {
     fn draw_grid(ui: &Ui, rect: Rect, colors: &ThemeColors) {
         let painter = ui.painter_at(rect);
 
-        let stroke = Stroke::new(1.0, colors.canvas_grid);
+        let stroke = Stroke::new(1.0_f32, colors.canvas_grid);
 
         let grid_size = 32.0;
 

@@ -1,4 +1,4 @@
-use egui::{Rect, ScrollArea, Sense, Ui};
+use egui::{Rect, ScrollArea, Sense, TextureId, Ui};
 
 use streamforge_renderer::Canvas;
 
@@ -26,6 +26,7 @@ impl StudioPanel {
         layout: &mut LayoutState,
         horizontal: &Canvas,
         vertical: &Canvas,
+        horizontal_texture: Option<TextureId>,
         colors: &ThemeColors,
     ) {
         LayoutToolbar::show(ui, layout, state, colors);
@@ -54,7 +55,7 @@ impl StudioPanel {
                     state.show_chat,
                 );
 
-                Self::render_preview(ui, &geometry, horizontal, vertical, colors);
+                Self::render_preview(ui, &geometry, horizontal, vertical, horizontal_texture, colors);
 
                 Self::render_chat(ui, state, &geometry, colors);
 
@@ -69,10 +70,11 @@ impl StudioPanel {
         geometry: &StudioGeometry,
         horizontal: &Canvas,
         vertical: &Canvas,
+        horizontal_texture: Option<TextureId>,
         colors: &ThemeColors,
     ) {
         PanelCard::show_at(ui, "Program Preview", geometry.preview, colors, |ui| {
-            PreviewPanel::show(ui, horizontal, vertical, colors);
+            PreviewPanel::show(ui, horizontal, vertical, horizontal_texture, colors);
         });
     }
 

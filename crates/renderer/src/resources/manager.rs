@@ -89,10 +89,7 @@ impl GpuResourceManager {
 
         self.ensure_capacity(bytes)?;
 
-        let texture = self
-            .context
-            .device()
-            .create_texture(&wgpu::TextureDescriptor {
+        let texture = crate::context::checked_gpu(self.context.device(), || self.context.device().create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
 
                 size: wgpu::Extent3d {
@@ -112,7 +109,7 @@ impl GpuResourceManager {
                 usage: spec.usage,
 
                 view_formats: &[],
-            });
+            }))?;
 
         self.textures.insert(id, spec, texture, bytes);
 
@@ -140,10 +137,7 @@ impl GpuResourceManager {
 
         self.ensure_capacity(spec.size)?;
 
-        let buffer = self
-            .context
-            .device()
-            .create_buffer(&wgpu::BufferDescriptor {
+        let buffer = crate::context::checked_gpu(self.context.device(), || self.context.device().create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
 
                 size: spec.size,
@@ -151,7 +145,7 @@ impl GpuResourceManager {
                 usage: spec.usage,
 
                 mapped_at_creation: false,
-            });
+            }))?;
 
         self.buffers.insert(id, spec, buffer, spec.size);
 
@@ -202,6 +196,12 @@ impl GpuResourceManager {
         Ok(())
     }
 
+    pub fn discard_texture(&mut self, id: ResourceId) -> Result<()> {
+        if self.textures.discard(id) { Ok(()) } else { Err(StreamForgeError::Rendering(format!("Texture {id} is not active"))) }
+    }
+    pub fn discard_buffer(&mut self, id: ResourceId) -> Result<()> {
+        if self.buffers.discard(id) { Ok(()) } else { Err(StreamForgeError::Rendering(format!("Buffer {id} is not active"))) }
+    }
     fn ensure_capacity(&mut self, requested_bytes: u64) -> Result<()> {
         if !self
             .budget

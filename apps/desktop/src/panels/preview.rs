@@ -1,4 +1,4 @@
-use egui::{RichText, Ui, Vec2};
+use egui::{RichText, TextureId, Ui, Vec2};
 
 use streamforge_renderer::Canvas;
 
@@ -10,7 +10,13 @@ use crate::{
 pub struct PreviewPanel;
 
 impl PreviewPanel {
-    pub fn show(ui: &mut Ui, horizontal: &Canvas, vertical: &Canvas, colors: &ThemeColors) {
+    pub fn show(
+        ui: &mut Ui,
+        horizontal: &Canvas,
+        vertical: &Canvas,
+        horizontal_texture: Option<TextureId>,
+        colors: &ThemeColors,
+    ) {
         let available = ui.available_size();
 
         let spacing = Spacing::LG;
@@ -36,15 +42,16 @@ impl PreviewPanel {
                 ui.spacing_mut().item_spacing.x = spacing;
 
                 ui.vertical(|ui| {
-                    Self::label(ui, "Horizontal", colors);
+                    Self::horizontal_label(ui, horizontal, horizontal_texture.is_some(), colors);
 
                     ui.add_space(Spacing::XS);
 
-                    CanvasPreview::show(
+                    CanvasPreview::show_with_texture(
                         ui,
                         horizontal,
                         Vec2::new(horizontal_width, height),
                         colors,
+                        horizontal_texture,
                     );
                 });
 
@@ -58,18 +65,35 @@ impl PreviewPanel {
             });
         } else {
             ui.vertical(|ui| {
-                Self::label(ui, "Horizontal", colors);
+                Self::horizontal_label(ui, horizontal, horizontal_texture.is_some(), colors);
 
                 ui.add_space(Spacing::XS);
 
-                CanvasPreview::show(
+                CanvasPreview::show_with_texture(
                     ui,
                     horizontal,
                     Vec2::new(available.x, preview_height),
                     colors,
+                    horizontal_texture,
                 );
             });
         }
+    }
+
+    fn horizontal_label(ui: &mut Ui, canvas: &Canvas, gpu_ready: bool, colors: &ThemeColors) {
+        ui.horizontal(|ui| {
+            Self::label(ui, "Horizontal", colors);
+
+            ui.label(
+                RichText::new(canvas.resolution_label())
+                    .small()
+                    .color(colors.text_muted),
+            );
+
+            if gpu_ready {
+                ui.label(RichText::new("GPU").small().strong().color(colors.success));
+            }
+        });
     }
 
     fn label(ui: &mut Ui, title: &str, colors: &ThemeColors) {

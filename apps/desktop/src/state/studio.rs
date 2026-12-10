@@ -135,6 +135,34 @@ impl Default for StudioState {
 }
 
 impl StudioState {
+    pub fn validate_structure(&mut self) -> anyhow::Result<()> {
+        use std::collections::HashSet;
+        let mut ids = HashSet::new();
+        anyhow::ensure!(!self.scenes.is_empty(), "At least one scene is required");
+        for scene in &self.scenes {
+            anyhow::ensure!(scene.id != 0 && ids.insert(scene.id), "Duplicate or invalid scene ID");
+            for source in &scene.sources {
+                anyhow::ensure!(source.id != 0 && ids.insert(source.id), "Duplicate or invalid source ID");
+                for t in [source.horizontal_transform, source.vertical_transform] {
+                    anyhow::ensure!([t.x,t.y,t.width,t.height,t.rotation,t.opacity].iter().all(|v| v.is_finite()) && t.width > 0.0 && t.height > 0.0 && (0.0..=1.0).contains(&t.opacity), "Invalid source transform");
+                }
+            }
+        }
+        for channel in &self.audio_channels {
+            anyhow::ensure!(channel.id != 0 && ids.insert(channel.id), "Duplicate or invalid audio ID");
+            anyhow::ensure!(channel.volume.is_finite() && channel.volume >= 0.0, "Invalid audio volume");
+        }
+        if !self.scenes.iter().any(|s| Some(s.id) == self.selected_scene) {
+            self.selected_scene = self.scenes.first().map(|s| s.id);
+            self.selected_source = None;
+        }
+        if !self.scenes.iter().filter(|s| Some(s.id) == self.selected_scene).flat_map(|s| &s.sources).any(|s| Some(s.id) == self.selected_source) { self.selected_source = None; }
+        let max_id = ids.into_iter().max().unwrap_or(0);
+        anyhow::ensure!(max_id < u64::MAX - 1_000_000, "ID range exhausted");
+        self.next_id = max_id + 1;
+        Ok(())
+    }
+
     fn allocate_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -398,5 +426,27 @@ mod tests {
         state.toggle_recording();
 
         assert_eq!(state.recording, SessionStatus::Idle,);
+    }
+}
+
+#[cfg(test)]
+mod stabilization_tests {
+    use super::*;
+    #[test]
+    fn duplicate_scene_is_rejected() {
+        let mut state = StudioState::default();
+        state.scenes.push(state.scenes[0].clone());
+        assert!(state.validate_structure().is_err());
+    }
+    #[test]
+    fn stale_selection_and_next_id_are_repaired() {
+        let mut state = StudioState::default();
+        state.selected_scene = Some(u64::MAX);
+        state.next_id = 1;
+        state.validate_structure().unwrap();
+        assert_eq!(state.selected_scene, Some(state.scenes[0].id));
+        let id = state.add_scene("Test");
+        assert!(id > 2);
+        state.validate_structure().unwrap();
     }
 }

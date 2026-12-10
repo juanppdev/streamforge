@@ -21,6 +21,12 @@ pub enum RendererState {
     Error,
 }
 
+use streamforge_core::Resolution;
+
+use crate::canvas_render::{
+    CanvasRenderStats, CanvasRenderTarget, CanvasTestPattern, HorizontalCanvasRenderer,
+};
+
 pub struct ForgeRenderer {
     context: GpuContext,
 
@@ -35,6 +41,8 @@ pub struct ForgeRenderer {
     resources: GpuResourceManager,
 
     resource_diagnostic_report: Option<ResourceDiagnosticReport>,
+
+    horizontal_canvas: Option<HorizontalCanvasRenderer>,
 }
 
 impl ForgeRenderer {
@@ -55,6 +63,8 @@ impl ForgeRenderer {
             resources,
 
             resource_diagnostic_report: None,
+
+            horizontal_canvas: None,
         }
     }
 
@@ -199,5 +209,124 @@ impl ForgeRenderer {
         self.resource_diagnostic_report = Some(report.clone());
 
         Ok(report)
+    }
+
+    pub fn initialize_horizontal_canvas(&mut self, resolution: Resolution) -> Result<()> {
+        if !self.is_ready() {
+            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
+        }
+
+        if self.horizontal_canvas.is_some() {
+            return Err(StreamForgeError::Rendering(
+                "Horizontal canvas is already initialized".into(),
+            ));
+        }
+
+        let mut canvas = HorizontalCanvasRenderer::new(&mut self.resources, resolution)?;
+
+        match canvas.render_if_dirty(&self.resources) {
+            Ok(rendered) => {
+                if rendered {
+                    self.stats.register_submission(1);
+                }
+            }
+
+            Err(error) => {
+                let _ = canvas.release(&mut self.resources);
+
+                return Err(error);
+            }
+        }
+
+        self.horizontal_canvas = Some(canvas);
+
+        tracing::info!(
+            width = resolution.width,
+            height = resolution.height,
+            "Horizontal GPU canvas initialized"
+        );
+
+        Ok(())
+    }
+
+    pub fn horizontal_canvas(&self) -> Option<&HorizontalCanvasRenderer> {
+        self.horizontal_canvas.as_ref()
+    }
+
+    pub fn horizontal_canvas_stats(&self) -> Option<CanvasRenderStats> {
+        self.horizontal_canvas
+            .as_ref()
+            .map(HorizontalCanvasRenderer::stats)
+    }
+
+    pub fn horizontal_canvas_view(&self) -> Result<wgpu::TextureView> {
+        let canvas = self.horizontal_canvas.as_ref().ok_or_else(|| {
+            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
+        })?;
+
+        canvas.target().create_view(&self.resources)
+    }
+
+    pub fn set_horizontal_canvas_pattern(&mut self, pattern: CanvasTestPattern) -> Result<()> {
+        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
+            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
+        })?;
+
+        canvas.set_pattern(pattern);
+
+        Ok(())
+    }
+
+    pub fn invalidate_horizontal_canvas(&mut self) {
+        if let Some(canvas) = self.horizontal_canvas.as_mut() {
+            canvas.invalidate();
+        }
+    }
+
+    pub fn render_horizontal_canvas(&mut self) -> Result<bool> {
+        if !self.is_ready() {
+            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
+        }
+
+        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
+            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
+        })?;
+
+        let rendered = canvas.render_if_dirty(&self.resources)?;
+
+        if rendered {
+            self.stats.register_submission(1);
+        }
+
+        Ok(rendered)
+    }
+
+    pub fn resize_horizontal_canvas(
+        &mut self,
+        resolution: Resolution,
+    ) -> Result<Option<CanvasRenderTarget>> {
+        if !self.is_ready() {
+            return Err(StreamForgeError::Rendering("Renderer is not ready".into()));
+        }
+
+        let canvas = self.horizontal_canvas.as_mut().ok_or_else(|| {
+            StreamForgeError::Rendering("Horizontal canvas is not initialized".into())
+        })?;
+
+        let previous = canvas.resize(&mut self.resources, resolution)?;
+        if previous.is_some() { self.stats.register_submission(1); }
+        Ok(previous)
+    }
+
+    pub fn release_canvas_target(&mut self, target: CanvasRenderTarget) -> Result<()> {
+        target.release(&mut self.resources)
+    }
+
+    pub fn shutdown_horizontal_canvas(&mut self) -> Result<()> {
+        if let Some(canvas) = self.horizontal_canvas.take() {
+            canvas.release(&mut self.resources)?;
+        }
+
+        Ok(())
     }
 }

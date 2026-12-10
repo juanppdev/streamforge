@@ -13,6 +13,8 @@ pub fn create_window_options(settings: &WindowSettings) -> NativeOptions {
         .with_resizable(true)
         .with_decorations(true);
 
+    let viewport = if let Some(position) = settings.position { viewport.with_position(position) } else { viewport };
+
     NativeOptions {
         viewport,
 
@@ -26,7 +28,7 @@ pub fn create_window_options(settings: &WindowSettings) -> NativeOptions {
 
         stencil_buffer: 0,
 
-        centered: true,
+        centered: settings.position.is_none(),
 
         ..Default::default()
     }
