@@ -29,7 +29,16 @@ pub fn verify_manifest(
     let key: [u8; 32] = hex::decode(PUBLIC_KEY.trim())?
         .try_into()
         .map_err(|_| anyhow::anyhow!("Update public key is not configured"))?;
-    VerifyingKey::from_bytes(&key)?.verify_strict(bytes, &Signature::from_slice(signature)?)?;
+    verify_with_key(bytes, signature, version, &VerifyingKey::from_bytes(&key)?)
+}
+
+fn verify_with_key(
+    bytes: &[u8],
+    signature: &[u8],
+    version: &Version,
+    key: &VerifyingKey,
+) -> anyhow::Result<Manifest> {
+    key.verify_strict(bytes, &Signature::from_slice(signature)?)?;
     let m: Manifest = serde_json::from_slice(bytes)?;
     let name = format!("StreamForge-Setup-{version}-x64.exe");
     anyhow::ensure!(
@@ -140,4 +149,82 @@ pub fn launch(path: &std::path::Path, version: &Version) -> anyhow::Result<Prepa
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     anyhow::bail!("Updater preparation timed out")
+}
+
+// Copy only the authenticated installer into a private staging directory.
+#[cfg(windows)]
+pub fn stage_bundle(
+    bundle: &std::path::Path,
+    version: &Version,
+    target: &std::path::Path,
+) -> anyhow::Result<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let read = |name: &str, max: u64| -> anyhow::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(bundle.join(name))?
+            .take(max + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() as u64 <= max, "Metadata too large");
+        Ok(bytes)
+    };
+    let bytes = read("update.json", 65536)?;
+    let signature = read("update.json.sig", 64)?;
+    let manifest = verify_manifest(&bytes, &signature, version)?;
+    let path = target.join(&manifest.installer.name);
+    let mut input = std::fs::File::open(bundle.join(&manifest.installer.name))?
+        .take(manifest.installer.size + 1);
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let size = std::io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    drop(output);
+    anyhow::ensure!(size == manifest.installer.size, "Wrong installer size");
+    let mut hash = Sha256::new();
+    let mut file = std::fs::File::open(&path)?;
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    anyhow::ensure!(
+        hex::encode(hash.finalize()) == manifest.installer.sha256.to_lowercase(),
+        "Wrong installer hash"
+    );
+    std::fs::write(target.join("update.json"), bytes)?;
+    std::fs::write(target.join("update.json.sig"), signature)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    #[test]
+    fn signed_manifest_rejects_tampering_and_wrong_version() {
+        let key = SigningKey::from_bytes(&[42; 32]);
+        let version = Version::parse("0.1.0-alpha.8").unwrap();
+        let name = format!("StreamForge-Setup-{version}-x64.exe");
+        let bytes = serde_json::to_vec(&serde_json::json!({"schema_version":1,"version":version.to_string(),"platform":"windows","arch":"x64","installer":{"name":name,"sha256":"00".repeat(32),"size":1,"url":format!("{RELEASES}/download/v{version}/{name}")}})).unwrap();
+        let sig = key.sign(&bytes).to_bytes();
+        assert!(verify_with_key(&bytes, &sig, &version, &key.verifying_key()).is_ok());
+        let mut altered = bytes.clone();
+        altered.push(b' ');
+        assert!(verify_with_key(&altered, &sig, &version, &key.verifying_key()).is_err());
+        assert!(
+            verify_with_key(
+                &bytes,
+                &sig,
+                &Version::parse("0.1.0-alpha.9").unwrap(),
+                &key.verifying_key()
+            )
+            .is_err()
+        );
+        assert!(verify_with_key(&bytes, &[0; 64], &version, &key.verifying_key()).is_err());
+    }
 }

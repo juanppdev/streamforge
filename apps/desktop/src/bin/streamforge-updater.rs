@@ -5,7 +5,6 @@ mod update_security;
 #[cfg(windows)]
 fn run() -> anyhow::Result<()> {
     use semver::Version;
-    use sha2::{Digest, Sha256};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::{io::Read, path::PathBuf, time::Duration};
     #[link(name = "kernel32")]
@@ -72,27 +71,25 @@ fn run() -> anyhow::Result<()> {
         "Wrong installer name"
     );
     let work = tempfile::tempdir()?;
-    let setup = work.path().join(&manifest.installer.name);
-    let mut input = std::fs::File::open(&path)?.take(manifest.installer.size + 1);
-    let mut output = std::fs::File::create(&setup)?;
-    let count = std::io::copy(&mut input, &mut output)?;
-    output.sync_all()?;
-    drop(output);
-    anyhow::ensure!(count == manifest.installer.size, "Wrong installer size");
-    let mut hash = Sha256::new();
-    let mut file = std::fs::File::open(&setup)?;
-    let mut buffer = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    anyhow::ensure!(
-        hex::encode(hash.finalize()) == manifest.installer.sha256.to_lowercase(),
-        "Wrong installer hash"
+    let setup = update_security::stage_bundle(bundle, &version, work.path())?;
+    let paths = streamforge_settings::AppPaths::discover()?;
+    let previous = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    let archive = paths.cache_dir.join("recovery-installers");
+    std::fs::create_dir_all(&archive)?;
+    let rollback_work = tempfile::tempdir()?;
+    let rollback = update_security::stage_bundle(
+        &archive.join(previous.to_string()),
+        &previous,
+        rollback_work.path(),
     );
+    // Missing or invalid recovery media must never be executed.
+    let rollback = match rollback {
+        Ok(path) => Some(path),
+        Err(error) => {
+            log_event(&format!("Recovery installer unavailable: {error}"));
+            None
+        }
+    };
     // Do not authorize closure until the signed installer has been copied and verified.
     let ready = PathBuf::from(&args[4]);
     let commit = ready.with_file_name("commit");
@@ -115,7 +112,6 @@ fn run() -> anyhow::Result<()> {
         "Parent did not exit"
     );
     drop(handle);
-    let paths = streamforge_settings::AppPaths::discover()?;
     let recovery = tempfile::Builder::new()
         .prefix("recovery-")
         .tempdir_in(bundle)?
@@ -135,62 +131,110 @@ fn run() -> anyhow::Result<()> {
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
-        let mut installer = std::process::Command::new(&setup)
-            .args([
-                "/VERYSILENT",
-                "/SUPPRESSMSGBOXES",
-                "/NORESTART",
-                "/NOCLOSEAPPLICATIONS",
-            ])
-            .arg(format!("/DIR={}", dir.display()))
-            .spawn()?;
+        let mut installer = installer_command(&setup, &dir).spawn()?;
         installer_started = true;
         let status = installer.wait()?;
         anyhow::ensure!(status.success(), "Installer failed: {status}");
-        anyhow::ensure!(
-            dir.join("streamforge-updater.exe").is_file(),
-            "Missing installed updater"
-        );
-        let probe = work.path().join("version.txt");
-        let mut child = std::process::Command::new(dir.join("streamforge.exe"))
-            .arg("--version-probe")
-            .arg(&probe)
-            .spawn()?;
-        let mut finished = false;
-        for _ in 0..100 {
-            if let Some(status) = child.try_wait()? {
-                anyhow::ensure!(status.success(), "Version probe failed");
-                finished = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if !finished {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("Version probe timed out");
-        }
-        anyhow::ensure!(
-            std::fs::read_to_string(probe)? == version.to_string(),
-            "Installed version mismatch"
-        );
+        probe_version(&dir, work.path(), &version)?;
         Ok(())
     })();
     if let Err(error) = result {
         if !installer_started {
             let _ = std::process::Command::new(dir.join("streamforge.exe")).spawn();
         }
-        // Preserve recovery files for manual repair; do not overwrite installer registry state.
+        if installer_started {
+            if let Some(old_setup) = rollback {
+                let recovered = (|| -> anyhow::Result<()> {
+                    let status = installer_command(&old_setup, &dir).status()?;
+                    anyhow::ensure!(status.success(), "Recovery installer failed: {status}");
+                    probe_version(&dir, rollback_work.path(), &previous)?;
+                    std::process::Command::new(dir.join("streamforge.exe")).spawn()?;
+                    Ok(())
+                })();
+                log_event(&format!("Recovery result: {recovered:?}"));
+            }
+        }
         anyhow::bail!(
-            "Update failed: {error}; recovery files: {}. Reinstall previous version manually if needed",
+            "Update failed: {error}; recovery files: {}",
             recovery.display()
         );
+    }
+    // Keep authenticated media for recovery from the next update. Never overwrite an existing archive.
+    let destination = archive.join(version.to_string());
+    if !destination.exists() {
+        let saved = (|| -> anyhow::Result<()> {
+            let staging = tempfile::tempdir_in(&archive)?;
+            update_security::stage_bundle(work.path(), &version, staging.path())?;
+            std::fs::rename(staging.path(), &destination)?;
+            Ok(())
+        })();
+        log_event(&format!("Recovery media archive: {saved:?}"));
     }
     std::process::Command::new(dir.join("streamforge.exe")).spawn()?;
     let _ = std::fs::remove_dir_all(&recovery);
 
     Ok(())
 }
+#[cfg(windows)]
+fn installer_command(setup: &std::path::Path, dir: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new(setup);
+    command
+        .args([
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/NOCLOSEAPPLICATIONS",
+        ])
+        .arg(format!("/DIR={}", dir.display()));
+    command
+}
+
+#[cfg(windows)]
+fn probe_version(
+    dir: &std::path::Path,
+    work: &std::path::Path,
+    version: &semver::Version,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        dir.join("streamforge-updater.exe").is_file(),
+        "Missing installed updater"
+    );
+    let probe = work.join("version.txt");
+    let mut child = std::process::Command::new(dir.join("streamforge.exe"))
+        .arg("--version-probe")
+        .arg(&probe)
+        .spawn()?;
+    for _ in 0..100 {
+        if let Some(status) = child.try_wait()? {
+            anyhow::ensure!(status.success(), "Version probe failed");
+            anyhow::ensure!(
+                std::fs::read_to_string(&probe)? == version.to_string(),
+                "Installed version mismatch"
+            );
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    anyhow::bail!("Version probe timed out")
+}
+
+#[cfg(windows)]
+fn log_event(message: &str) {
+    use std::io::Write;
+    if let Ok(paths) = streamforge_settings::AppPaths::discover() {
+        let _ = std::fs::create_dir_all(&paths.logs_dir);
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(paths.logs_dir.join("updater.log"))
+        {
+            let _ = writeln!(log, "{:?}: {message}", std::time::SystemTime::now());
+        }
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     {
