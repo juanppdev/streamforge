@@ -18,6 +18,7 @@ fn run() -> anyhow::Result<()> {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
         fn WaitForSingleObject(handle: *mut std::ffi::c_void, millis: u32) -> u32;
     }
+    log_event("Starting updater");
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     anyhow::ensure!(args.len() == 5, "Invalid arguments");
     let pid: u32 = args[0].to_string_lossy().parse()?;
@@ -31,6 +32,11 @@ fn run() -> anyhow::Result<()> {
         dir == expected && dir.join("unins000.exe").is_file(),
         "Unsupported installation"
     );
+    let install_dir = conventional_install_dir(&dir)?;
+    log_event(&format!(
+        "Installation directory: {}",
+        install_dir.display()
+    ));
     let path = PathBuf::from(&args[2]);
     let version = Version::parse(&args[3].to_string_lossy())?;
     anyhow::ensure!(
@@ -76,6 +82,14 @@ fn run() -> anyhow::Result<()> {
     let previous = Version::parse(env!("CARGO_PKG_VERSION"))?;
     let archive = paths.cache_dir.join("recovery-installers");
     std::fs::create_dir_all(&archive)?;
+    std::fs::create_dir_all(&paths.logs_dir)?;
+    let log_dir = tempfile::Builder::new()
+        .prefix("install-")
+        .tempdir_in(&paths.logs_dir)?
+        .keep();
+    let install_log = log_dir.join("update.log");
+    let rollback_log = log_dir.join("rollback.log");
+    log_event(&format!("Installer logs: {}", log_dir.display()));
     let rollback_work = tempfile::tempdir()?;
     let rollback = update_security::stage_bundle(
         &archive.join(previous.to_string()),
@@ -90,10 +104,15 @@ fn run() -> anyhow::Result<()> {
             None
         }
     };
+    // Reserve backup storage before authorizing closure.
+    let recovery = tempfile::Builder::new()
+        .prefix("recovery-")
+        .tempdir_in(bundle)?;
     // Do not authorize closure until the signed installer has been copied and verified.
     let ready = PathBuf::from(&args[4]);
     let commit = ready.with_file_name("commit");
     std::fs::write(&ready, b"ready")?;
+    log_event("READY: signed installer staged");
     let mut authorized = false;
     for _ in 0..600 {
         if commit.is_file() {
@@ -112,10 +131,8 @@ fn run() -> anyhow::Result<()> {
         "Parent did not exit"
     );
     drop(handle);
-    let recovery = tempfile::Builder::new()
-        .prefix("recovery-")
-        .tempdir_in(bundle)?
-        .keep();
+    log_event("COMMIT: parent exited");
+    let recovery = recovery.keep();
     let mut installer_started = false;
     let result = (|| -> anyhow::Result<()> {
         for name in ["streamforge.exe", "streamforge-updater.exe"] {
@@ -131,29 +148,42 @@ fn run() -> anyhow::Result<()> {
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
-        let mut installer = installer_command(&setup, &dir).spawn()?;
+        log_event("Starting update installer");
+        let mut installer = installer_command(&setup, &install_dir, &install_log).spawn()?;
         installer_started = true;
         let status = installer.wait()?;
         anyhow::ensure!(status.success(), "Installer failed: {status}");
+        log_event("Installer completed; validating version");
         probe_version(&dir, work.path(), &version)?;
         Ok(())
     })();
     if let Err(error) = result {
-        if !installer_started {
-            let _ = std::process::Command::new(dir.join("streamforge.exe")).spawn();
-        }
-        if installer_started {
-            if let Some(old_setup) = rollback {
-                let recovered = (|| -> anyhow::Result<()> {
-                    let status = installer_command(&old_setup, &dir).status()?;
-                    anyhow::ensure!(status.success(), "Recovery installer failed: {status}");
-                    probe_version(&dir, rollback_work.path(), &previous)?;
-                    std::process::Command::new(dir.join("streamforge.exe")).spawn()?;
-                    Ok(())
-                })();
-                log_event(&format!("Recovery result: {recovered:?}"));
-            }
-        }
+        log_event(&format!("Update error: {error:#}"));
+        // Only reuse the previous installation if both binaries still match
+        // the pre-installation backups and the version probe succeeds.
+        let unchanged = ["streamforge.exe", "streamforge-updater.exe"]
+            .iter()
+            .all(|name| files_equal(&dir.join(name), &recovery.join(name)));
+        let previous_ok = unchanged && probe_version(&dir, rollback_work.path(), &previous).is_ok();
+        let recovered = if previous_ok {
+            log_event("Previous binaries unchanged; restarting without reinstalling");
+            restart(&dir)
+        } else if installer_started {
+            (|| -> anyhow::Result<()> {
+                let old_setup =
+                    rollback.ok_or_else(|| anyhow::anyhow!("No verified recovery installer"))?;
+                log_event("Starting signed recovery installer");
+                let status = installer_command(&old_setup, &install_dir, &rollback_log).status()?;
+                anyhow::ensure!(status.success(), "Recovery installer failed: {status}");
+                probe_version(&dir, rollback_work.path(), &previous)?;
+                restart(&dir)
+            })()
+        } else {
+            Err(anyhow::anyhow!(
+                "Previous installation could not be verified"
+            ))
+        };
+        log_event(&format!("Recovery result: {recovered:?}"));
         anyhow::bail!(
             "Update failed: {error}; recovery files: {}",
             recovery.display()
@@ -170,13 +200,18 @@ fn run() -> anyhow::Result<()> {
         })();
         log_event(&format!("Recovery media archive: {saved:?}"));
     }
-    std::process::Command::new(dir.join("streamforge.exe")).spawn()?;
+    restart(&dir)?;
+    log_event("Update completed; restart requested");
     let _ = std::fs::remove_dir_all(&recovery);
 
     Ok(())
 }
 #[cfg(windows)]
-fn installer_command(setup: &std::path::Path, dir: &std::path::Path) -> std::process::Command {
+fn installer_command(
+    setup: &std::path::Path,
+    dir: &std::path::Path,
+    log: &std::path::Path,
+) -> std::process::Command {
     let mut command = std::process::Command::new(setup);
     command
         .args([
@@ -185,8 +220,70 @@ fn installer_command(setup: &std::path::Path, dir: &std::path::Path) -> std::pro
             "/NORESTART",
             "/NOCLOSEAPPLICATIONS",
         ])
-        .arg(format!("/DIR={}", dir.display()));
+        .arg(path_argument("/DIR=", dir))
+        .arg(path_argument("/LOG=", log));
     command
+}
+
+#[cfg(windows)]
+fn conventional_install_dir(dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use std::path::{Component, Prefix};
+    let mut components = dir.components();
+    let drive = match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(drive) | Prefix::Disk(drive) => drive,
+            _ => anyhow::bail!("Unsupported installation path prefix"),
+        },
+        _ => anyhow::bail!("Missing installation drive"),
+    };
+    anyhow::ensure!(
+        matches!(components.next(), Some(Component::RootDir)),
+        "Installation path must be absolute"
+    );
+    let mut result = std::path::PathBuf::from(format!("{}:\\", char::from(drive)));
+    for component in components {
+        match component {
+            Component::Normal(name) => result.push(name),
+            _ => anyhow::bail!("Invalid installation path component"),
+        }
+    }
+    anyhow::ensure!(result.canonicalize()? == dir, "Installation path changed");
+    Ok(result)
+}
+
+#[cfg(windows)]
+fn path_argument(prefix: &str, path: &std::path::Path) -> std::ffi::OsString {
+    let mut argument = std::ffi::OsString::from(prefix);
+    argument.push(path.as_os_str());
+    argument
+}
+
+#[cfg(windows)]
+fn files_equal(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    fn digest(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+        let mut file = std::fs::File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 65536];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&buffer[..count]);
+        }
+        Ok(hash.finalize().into())
+    }
+    matches!((digest(a), digest(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(windows)]
+fn restart(dir: &std::path::Path) -> anyhow::Result<()> {
+    std::process::Command::new(dir.join("streamforge.exe"))
+        .current_dir(dir)
+        .spawn()?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -199,7 +296,8 @@ fn probe_version(
         dir.join("streamforge-updater.exe").is_file(),
         "Missing installed updater"
     );
-    let probe = work.join("version.txt");
+    let probe_dir = tempfile::tempdir_in(work)?;
+    let probe = probe_dir.path().join("version.txt");
     let mut child = std::process::Command::new(dir.join("streamforge.exe"))
         .arg("--version-probe")
         .arg(&probe)

@@ -140,8 +140,8 @@ pub fn launch(path: &std::path::Path, version: &Version) -> anyhow::Result<Prepa
         work: Some(work),
     };
     for _ in 0..1200 {
-        if prepared.child.try_wait()?.is_some() {
-            anyhow::bail!("Updater failed to initialize; see updater.log");
+        if let Some(status) = prepared.child.try_wait()? {
+            anyhow::bail!("Updater failed to initialize ({status}); see updater.log");
         }
         if ready.is_file() {
             return Ok(prepared);
