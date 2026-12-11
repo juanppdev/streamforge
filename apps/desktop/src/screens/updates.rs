@@ -223,6 +223,7 @@ pub struct UpdatesScreen {
     prefs: Preferences,
     pub install_requested: bool,
     confirm_install: bool,
+    install_rx: Option<Receiver<Result<crate::update_security::PreparedUpdate, String>>>,
     pub install_allowed: bool,
     pub install_error: Option<String>,
     started: bool,
@@ -325,18 +326,49 @@ impl UpdatesScreen {
         }
     }
 
-    pub fn launch_installer(&self) -> anyhow::Result<()> {
+    pub fn launch_installer(&mut self, ctx: &Context) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.install_rx.is_none(),
+            "Update preparation already running"
+        );
         let path = self
             .downloaded
             .as_ref()
             .and_then(|r| r.as_ref().ok())
-            .ok_or_else(|| anyhow::anyhow!("No verified download"))?;
+            .ok_or_else(|| anyhow::anyhow!("No verified download"))?
+            .clone();
         let version = match &self.result {
-            Some(Ok(Some(v))) => v,
+            Some(Ok(Some(v))) => v.clone(),
             _ => anyhow::bail!("No selected update"),
         };
-        anyhow::ensure!(self.prefs.channel.accepts(version), "Channel changed");
-        crate::update_security::launch(path, version)
+        anyhow::ensure!(self.prefs.channel.accepts(&version), "Channel changed");
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("update-prepare".into())
+            .spawn(move || {
+                let _ = tx.send(
+                    crate::update_security::launch(&path, &version).map_err(|e| e.to_string()),
+                );
+                ctx.request_repaint();
+            })?;
+        self.install_error = None;
+        self.install_rx = Some(rx);
+        Ok(())
+    }
+
+    pub fn take_prepared(
+        &mut self,
+    ) -> Option<Result<crate::update_security::PreparedUpdate, String>> {
+        let result = match self.install_rx.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Update preparation worker stopped".into())
+            }
+        };
+        self.install_rx = None;
+        Some(result)
     }
 
     pub fn show(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -347,7 +379,12 @@ impl UpdatesScreen {
             return;
         }
         let previous = self.prefs;
-        let idle = self.receiver.is_none() && self.download_rx.is_none();
+        let idle =
+            self.receiver.is_none() && self.download_rx.is_none() && self.install_rx.is_none();
+        if self.install_rx.is_some() {
+            ui.spinner();
+            ui.label("Preparing and verifying update...");
+        }
         ui.add_enabled_ui(idle, |ui| {
             egui::ComboBox::from_id_salt("update_channel")
                 .selected_text(match self.prefs.channel {

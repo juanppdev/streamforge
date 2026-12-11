@@ -1163,16 +1163,30 @@ impl App for StreamForgeApp {
         }
 
         if std::mem::take(&mut self.updates.install_requested) && self.updates.install_allowed {
-            self.update_window_settings(ctx);
-            let snapshot = self.create_settings_snapshot();
-            match self
-                .autosave
-                .force_save(&snapshot)
-                .map_err(anyhow::Error::from)
-                .and_then(|_| self.updates.launch_installer())
-            {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                Err(error) => self.updates.install_error = Some(error.to_string()),
+            if let Err(error) = self.updates.launch_installer(ctx) {
+                self.updates.install_error = Some(error.to_string());
+            }
+        }
+        if let Some(result) = self.updates.take_prepared() {
+            match result {
+                Ok(prepared) if self.updates.install_allowed => {
+                    self.update_window_settings(ctx);
+                    let snapshot = self.create_settings_snapshot();
+                    match self
+                        .autosave
+                        .force_save(&snapshot)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|_| prepared.commit())
+                    {
+                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(error) => self.updates.install_error = Some(error.to_string()),
+                    }
+                }
+                Ok(_) => {
+                    self.updates.install_error =
+                        Some("Installation cancelled: streaming or recording active".into())
+                }
+                Err(error) => self.updates.install_error = Some(error),
             }
         }
         self.render_storage_confirmation(ctx);

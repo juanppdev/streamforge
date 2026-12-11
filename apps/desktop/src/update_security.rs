@@ -77,30 +77,67 @@ pub fn installed_dir() -> anyhow::Result<std::path::PathBuf> {
     Ok(dir.to_owned())
 }
 
-pub fn launch(path: &std::path::Path, version: &Version) -> anyhow::Result<()> {
+// Own the helper until the UI explicitly authorizes installation.
+pub struct PreparedUpdate {
+    child: std::process::Child,
+    work: Option<tempfile::TempDir>,
+}
+impl PreparedUpdate {
+    pub fn commit(mut self) -> anyhow::Result<()> {
+        let work = self
+            .work
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Missing handshake directory"))?;
+        anyhow::ensure!(
+            self.child.try_wait()?.is_none(),
+            "Updater exited before authorization"
+        );
+        std::fs::write(work.path().join("commit"), b"commit")?;
+        if let Some(work) = self.work.take() {
+            let _ = work.keep();
+        }
+        Ok(())
+    }
+}
+impl Drop for PreparedUpdate {
+    fn drop(&mut self) {
+        if self.work.is_some() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+pub fn launch(path: &std::path::Path, version: &Version) -> anyhow::Result<PreparedUpdate> {
     let dir = installed_dir()?;
-    let work = tempfile::tempdir()?;
+    let paths = streamforge_settings::AppPaths::discover()?;
+    let root = paths.cache_dir.join("updater-workers");
+    std::fs::create_dir_all(&root)?;
+    let work = tempfile::Builder::new()
+        .prefix("worker-")
+        .tempdir_in(root)?;
     let helper = work.path().join("streamforge-updater.exe");
     std::fs::copy(dir.join("streamforge-updater.exe"), &helper)?;
     let ready = work.path().join("ready");
-    let mut child = std::process::Command::new(helper)
+    let child = std::process::Command::new(helper)
         .arg(std::process::id().to_string())
         .arg(dir)
         .arg(path)
         .arg(version.to_string())
         .arg(&ready)
         .spawn()?;
-    for _ in 0..100 {
-        if ready.is_file() {
-            let _ = work.keep();
-            return Ok(());
-        }
-        if child.try_wait()?.is_some() {
+    let mut prepared = PreparedUpdate {
+        child,
+        work: Some(work),
+    };
+    for _ in 0..1200 {
+        if prepared.child.try_wait()?.is_some() {
             anyhow::bail!("Updater failed to initialize; see updater.log");
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        if ready.is_file() {
+            return Ok(prepared);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    anyhow::bail!("Updater initialization timed out");
+    anyhow::bail!("Updater preparation timed out")
 }

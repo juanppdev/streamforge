@@ -51,7 +51,6 @@ fn run() -> anyhow::Result<()> {
     anyhow::ensure!(!raw.is_null(), "Cannot open parent process; retry update");
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
 
-    std::fs::write(&args[4], b"ready")?;
     let bundle = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing bundle"))?;
@@ -94,6 +93,23 @@ fn run() -> anyhow::Result<()> {
         hex::encode(hash.finalize()) == manifest.installer.sha256.to_lowercase(),
         "Wrong installer hash"
     );
+    // Do not authorize closure until the signed installer has been copied and verified.
+    let ready = PathBuf::from(&args[4]);
+    let commit = ready.with_file_name("commit");
+    std::fs::write(&ready, b"ready")?;
+    let mut authorized = false;
+    for _ in 0..600 {
+        if commit.is_file() {
+            authorized = true;
+            break;
+        }
+        anyhow::ensure!(
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == 258,
+            "Parent exited without authorization"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    anyhow::ensure!(authorized, "Installation was not authorized");
     anyhow::ensure!(
         unsafe { WaitForSingleObject(handle.as_raw_handle(), 60000) } == 0,
         "Parent did not exit"
@@ -104,6 +120,7 @@ fn run() -> anyhow::Result<()> {
         .prefix("recovery-")
         .tempdir_in(bundle)?
         .keep();
+    let mut installer_started = false;
     let result = (|| -> anyhow::Result<()> {
         for name in ["streamforge.exe", "streamforge-updater.exe"] {
             std::fs::copy(dir.join(name), recovery.join(name))?;
@@ -118,7 +135,7 @@ fn run() -> anyhow::Result<()> {
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
-        let status = std::process::Command::new(&setup)
+        let mut installer = std::process::Command::new(&setup)
             .args([
                 "/VERYSILENT",
                 "/SUPPRESSMSGBOXES",
@@ -126,7 +143,9 @@ fn run() -> anyhow::Result<()> {
                 "/NOCLOSEAPPLICATIONS",
             ])
             .arg(format!("/DIR={}", dir.display()))
-            .status()?;
+            .spawn()?;
+        installer_started = true;
+        let status = installer.wait()?;
         anyhow::ensure!(status.success(), "Installer failed: {status}");
         anyhow::ensure!(
             dir.join("streamforge-updater.exe").is_file(),
@@ -158,6 +177,9 @@ fn run() -> anyhow::Result<()> {
         Ok(())
     })();
     if let Err(error) = result {
+        if !installer_started {
+            let _ = std::process::Command::new(dir.join("streamforge.exe")).spawn();
+        }
         // Preserve recovery files for manual repair; do not overwrite installer registry state.
         anyhow::bail!(
             "Update failed: {error}; recovery files: {}. Reinstall previous version manually if needed",
