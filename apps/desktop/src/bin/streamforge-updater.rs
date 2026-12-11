@@ -3,7 +3,7 @@
 mod update_security;
 
 #[cfg(windows)]
-fn run() -> anyhow::Result<()> {
+fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     use semver::Version;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::{io::Read, path::PathBuf, time::Duration};
@@ -18,6 +18,7 @@ fn run() -> anyhow::Result<()> {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
         fn WaitForSingleObject(handle: *mut std::ffi::c_void, millis: u32) -> u32;
     }
+    state.enter(Stage::Preparing);
     log_event("Starting updater");
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     anyhow::ensure!(args.len() == 5, "Invalid arguments");
@@ -111,6 +112,7 @@ fn run() -> anyhow::Result<()> {
     // Do not authorize closure until the signed installer has been copied and verified.
     let ready = PathBuf::from(&args[4]);
     let commit = ready.with_file_name("commit");
+    state.enter(Stage::WaitingForAuthorization);
     std::fs::write(&ready, b"ready")?;
     log_event("READY: signed installer staged");
     let mut authorized = false;
@@ -131,9 +133,12 @@ fn run() -> anyhow::Result<()> {
         "Parent did not exit"
     );
     drop(handle);
+    state.committed = true;
+    state.enter(Stage::BackingUp);
     log_event("COMMIT: parent exited");
     let recovery = recovery.keep();
     let mut installer_started = false;
+    let mut installer_exited = false;
     let result = (|| -> anyhow::Result<()> {
         for name in ["streamforge.exe", "streamforge-updater.exe"] {
             std::fs::copy(dir.join(name), recovery.join(name))?;
@@ -148,23 +153,34 @@ fn run() -> anyhow::Result<()> {
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
+        state.enter(Stage::Installing);
         log_event("Starting update installer");
         let mut installer = installer_command(&setup, &install_dir, &install_log).spawn()?;
         installer_started = true;
-        let status = installer.wait()?;
+        let status = wait_installer(&mut installer)?;
+        installer_exited = true;
         anyhow::ensure!(status.success(), "Installer failed: {status}");
+        state.enter(Stage::Verifying);
         log_event("Installer completed; validating version");
         probe_version(&dir, work.path(), &version)?;
         Ok(())
     })();
     if let Err(error) = result {
         log_event(&format!("Update error: {error:#}"));
+        if installer_started && !installer_exited {
+            anyhow::bail!(
+                "Installer exit could not be confirmed; no rollback or restart attempted. Recovery files: {}. Error: {error:#}",
+                recovery.display()
+            );
+        }
+        state.enter(Stage::Recovering);
         // Only reuse the previous installation if both binaries still match
         // the pre-installation backups and the version probe succeeds.
         let unchanged = ["streamforge.exe", "streamforge-updater.exe"]
             .iter()
             .all(|name| files_equal(&dir.join(name), &recovery.join(name)));
-        let previous_ok = unchanged && probe_version(&dir, rollback_work.path(), &previous).is_ok();
+        let previous_ok = (!installer_started || unchanged)
+            && probe_version(&dir, rollback_work.path(), &previous).is_ok();
         let recovered = if previous_ok {
             log_event("Previous binaries unchanged; restarting without reinstalling");
             restart(&dir)
@@ -173,7 +189,9 @@ fn run() -> anyhow::Result<()> {
                 let old_setup =
                     rollback.ok_or_else(|| anyhow::anyhow!("No verified recovery installer"))?;
                 log_event("Starting signed recovery installer");
-                let status = installer_command(&old_setup, &install_dir, &rollback_log).status()?;
+                let mut child =
+                    installer_command(&old_setup, &install_dir, &rollback_log).spawn()?;
+                let status = wait_installer(&mut child)?;
                 anyhow::ensure!(status.success(), "Recovery installer failed: {status}");
                 probe_version(&dir, rollback_work.path(), &previous)?;
                 restart(&dir)
@@ -184,12 +202,14 @@ fn run() -> anyhow::Result<()> {
             ))
         };
         log_event(&format!("Recovery result: {recovered:?}"));
+        state.recovered = recovered.is_ok();
         anyhow::bail!(
             "Update failed: {error}; recovery files: {}",
             recovery.display()
         );
     }
     // Keep authenticated media for recovery from the next update. Never overwrite an existing archive.
+    state.enter(Stage::Archiving);
     let destination = archive.join(version.to_string());
     if !destination.exists() {
         let saved = (|| -> anyhow::Result<()> {
@@ -200,7 +220,9 @@ fn run() -> anyhow::Result<()> {
         })();
         log_event(&format!("Recovery media archive: {saved:?}"));
     }
+    state.enter(Stage::Restarting);
     restart(&dir)?;
+    state.enter(Stage::Completed);
     log_event("Update completed; restart requested");
     let _ = std::fs::remove_dir_all(&recovery);
 
@@ -333,10 +355,90 @@ fn log_event(message: &str) {
     }
 }
 
+#[cfg(windows)]
+#[derive(Debug)]
+enum Stage {
+    Preparing,
+    WaitingForAuthorization,
+    BackingUp,
+    Installing,
+    Verifying,
+    Archiving,
+    Recovering,
+    Restarting,
+    Completed,
+    Failed,
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct UpdateState {
+    committed: bool,
+    recovered: bool,
+}
+
+#[cfg(windows)]
+impl UpdateState {
+    fn enter(&mut self, stage: Stage) {
+        log_event(&format!("STATE: {stage:?}"));
+    }
+}
+
+#[cfg(windows)]
+fn wait_installer(child: &mut std::process::Child) -> anyhow::Result<std::process::ExitStatus> {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut next_warning = Duration::from_secs(120);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if start.elapsed() >= next_warning {
+            log_event(&format!(
+                "Installer still running after {} seconds; waiting safely",
+                start.elapsed().as_secs()
+            ));
+            next_warning += Duration::from_secs(120);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+#[cfg(windows)]
+fn show_failure(message: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            flags: u32,
+        ) -> i32;
+    }
+    let text: Vec<u16> = message
+        .replace('\0', " ")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let caption: Vec<u16> = "StreamForge Updater"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            0x10 | 0x10000,
+        );
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     {
-        let result = run();
+        let mut state = UpdateState::default();
+        let result = run(&mut state);
         if let Ok(paths) = streamforge_settings::AppPaths::discover() {
             use std::io::Write;
             let _ = std::fs::create_dir_all(&paths.logs_dir);
@@ -348,7 +450,18 @@ fn main() {
                 let _ = writeln!(log, "{:?}: {:?}", std::time::SystemTime::now(), result);
             }
         }
-        if result.is_err() {
+        if let Err(error) = result {
+            state.enter(Stage::Failed);
+            if state.committed {
+                show_failure(&format!(
+                    "{}\n\n{error:#}\n\nSee updater.log for details.",
+                    if state.recovered {
+                        "Previous version restart requested."
+                    } else {
+                        "Automatic update did not complete."
+                    }
+                ));
+            }
             std::process::exit(1);
         }
     }
