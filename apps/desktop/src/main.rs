@@ -15,6 +15,7 @@ mod scene_editor;
 mod screens;
 mod state;
 mod theme;
+mod update_security;
 mod window;
 
 use streamforge_settings::{AppPaths, LoadSource, SettingsStore};

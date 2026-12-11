@@ -12,9 +12,9 @@ if (-not $SkipChecks) {
  Invoke-Checked cargo @('test','--locked','--workspace')
  Invoke-Checked cargo @('clippy','--locked','--workspace','--all-targets')
 }
-Invoke-Checked cargo @('build','--release','--locked','-p','streamforge-desktop')
+Invoke-Checked cargo @('build','--release','--locked','-p','streamforge-desktop','--bins')
 if (-not $Iscc) { $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }
-if (-not $Iscc) { $Iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+if (-not $Iscc) { $Iscc = Join-Path ${env:ProgramFiles} 'Inno Setup 7\ISCC.exe' }
 if (-not (Test-Path $Iscc)) { throw 'Inno Setup not found. Supply -Iscc with full path.' }
 New-Item -ItemType Directory -Force dist | Out-Null
 $setup = "StreamForge-Setup-$version-x64.exe"

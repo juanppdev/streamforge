@@ -26,6 +26,7 @@ RestartApplications=no
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#RootDir}\target\release\streamforge.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RootDir}\target\release\streamforge-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\StreamForge"; Filename: "{app}\streamforge.exe"
 Name: "{autodesktop}\StreamForge"; Filename: "{app}\streamforge.exe"; Tasks: desktopicon

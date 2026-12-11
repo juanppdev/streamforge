@@ -1,5 +1,6 @@
 [package]
 name = "streamforge-desktop"
+default-run = "streamforge"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

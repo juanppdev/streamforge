@@ -1,4 +1,3 @@
-use ed25519_dalek::{Signature, VerifyingKey};
 use egui::{Context, Ui};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -104,52 +103,7 @@ fn check(channel: Channel) -> anyhow::Result<Option<Version>> {
     anyhow::bail!("Release history exceeds search limit")
 }
 
-const PUBLIC_KEY: &str = include_str!("../../../../assets/update-public-key.hex");
-const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
-
-#[derive(Deserialize)]
-struct Manifest {
-    schema_version: u32,
-    version: String,
-    platform: String,
-    arch: String,
-    installer: Installer,
-}
-#[derive(Deserialize)]
-struct Installer {
-    name: String,
-    sha256: String,
-    size: u64,
-    url: String,
-}
-
-fn verify_manifest(bytes: &[u8], signature: &[u8], version: &Version) -> anyhow::Result<Manifest> {
-    let key: [u8; 32] = hex::decode(PUBLIC_KEY.trim())?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Update public key is not configured"))?;
-    VerifyingKey::from_bytes(&key)?.verify_strict(bytes, &Signature::from_slice(signature)?)?;
-    let m: Manifest = serde_json::from_slice(bytes)?;
-    let name = format!("StreamForge-Setup-{version}-x64.exe");
-    anyhow::ensure!(
-        m.schema_version == 1
-            && m.version == version.to_string()
-            && m.platform == "windows"
-            && m.arch == "x64",
-        "Invalid update metadata"
-    );
-    anyhow::ensure!(
-        m.installer.name == name
-            && m.installer.url == format!("{RELEASES}/download/v{version}/{name}"),
-        "Invalid installer URL"
-    );
-    anyhow::ensure!(
-        m.installer.size > 0
-            && m.installer.size <= MAX_INSTALLER
-            && hex::decode(&m.installer.sha256)?.len() == 32,
-        "Invalid installer size or hash"
-    );
-    Ok(m)
-}
+use crate::update_security::verify_manifest;
 
 fn download(
     version: Version,
@@ -198,7 +152,8 @@ fn download(
         .cache_dir
         .join("updates");
     std::fs::create_dir_all(&dir)?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    let bundle = tempfile::tempdir_in(&dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(bundle.path())?;
     let mut response = client.get(&m.installer.url).send()?.error_for_status()?;
     let mut hash = Sha256::new();
     let mut count = 0u64;
@@ -222,8 +177,11 @@ fn download(
         "Installer integrity check failed"
     );
     temp.as_file().sync_all()?;
-    let path = dir.join(m.installer.name);
+    let path = bundle.path().join(m.installer.name);
     temp.persist(&path)?;
+    std::fs::write(bundle.path().join("update.json"), bytes)?;
+    std::fs::write(bundle.path().join("update.json.sig"), sig)?;
+    let _ = bundle.keep();
     Ok(path)
 }
 
@@ -263,6 +221,9 @@ fn save_prefs(p: Preferences) -> anyhow::Result<()> {
 #[derive(Default)]
 pub struct UpdatesScreen {
     prefs: Preferences,
+    pub install_requested: bool,
+    pub install_allowed: bool,
+    pub install_error: Option<String>,
     started: bool,
     download_rx: Option<Receiver<Result<PathBuf, String>>>,
     downloaded: Option<Result<PathBuf, String>>,
@@ -361,6 +322,20 @@ impl UpdatesScreen {
         }
     }
 
+    pub fn launch_installer(&self) -> anyhow::Result<()> {
+        let path = self
+            .downloaded
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .ok_or_else(|| anyhow::anyhow!("No verified download"))?;
+        let version = match &self.result {
+            Some(Ok(Some(v))) => v,
+            _ => anyhow::bail!("No selected update"),
+        };
+        anyhow::ensure!(self.prefs.channel.accepts(version), "Channel changed");
+        crate::update_security::launch(path, version)
+    }
+
     pub fn show(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.heading("Software Updates");
         ui.label(format!("Installed version: {}", env!("CARGO_PKG_VERSION")));
@@ -452,7 +427,23 @@ impl UpdatesScreen {
             None => {}
         }
         ui.separator();
-        ui.label("Installation is not enabled in this build. Verified downloads are not executed.");
+        if matches!(self.downloaded, Some(Ok(_))) {
+            if ui
+                .add_enabled(
+                    self.install_allowed && idle,
+                    egui::Button::new("Install and restart"),
+                )
+                .clicked()
+            {
+                self.install_requested = true;
+            }
+            if !self.install_allowed {
+                ui.label("Installation requires an installed copy and idle streaming/recording.");
+            }
+        }
+        if let Some(error) = &self.install_error {
+            ui.label(error);
+        }
         ui.hyperlink_to("All releases", RELEASES);
     }
 }

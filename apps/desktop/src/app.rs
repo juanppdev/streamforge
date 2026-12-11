@@ -1138,6 +1138,9 @@ impl App for StreamForgeApp {
         }
 
         self.updates.poll(ctx);
+        self.updates.install_allowed = crate::update_security::installed_dir().is_ok()
+            && self.studio.streaming == crate::state::studio::SessionStatus::Idle
+            && self.studio.recording == crate::state::studio::SessionStatus::Idle;
         if let Some(action) = SettingsScreen::show(
             ctx,
             &mut self.studio,
@@ -1159,6 +1162,19 @@ impl App for StreamForgeApp {
             }
         }
 
+        if std::mem::take(&mut self.updates.install_requested) && self.updates.install_allowed {
+            self.update_window_settings(ctx);
+            let snapshot = self.create_settings_snapshot();
+            match self
+                .autosave
+                .force_save(&snapshot)
+                .map_err(anyhow::Error::from)
+                .and_then(|_| self.updates.launch_installer())
+            {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(error) => self.updates.install_error = Some(error.to_string()),
+            }
+        }
         self.render_storage_confirmation(ctx);
 
         self.update_gpu_resources();
