@@ -1,6 +1,16 @@
+use ed25519_dalek::{Signature, VerifyingKey};
 use egui::{Context, Ui};
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
 use std::{
     sync::mpsc::{self, Receiver},
     time::Duration,
@@ -9,7 +19,7 @@ use std::{
 const API: &str = "https://api.github.com/repos/juanppdev/streamforge/releases";
 const RELEASES: &str = "https://github.com/juanppdev/streamforge/releases";
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 enum Channel {
     #[default]
     Alpha,
@@ -81,7 +91,6 @@ fn check(channel: Channel) -> anyhow::Result<Option<Version>> {
             .query(&[("per_page", 100), ("page", page)])
             .send()?
             .error_for_status()?;
-        use std::io::Read;
         let mut bytes = Vec::new();
         response.take(8 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
         anyhow::ensure!(bytes.len() <= 8 * 1024 * 1024, "Release response too large");
@@ -95,20 +104,253 @@ fn check(channel: Channel) -> anyhow::Result<Option<Version>> {
     anyhow::bail!("Release history exceeds search limit")
 }
 
+const PUBLIC_KEY: &str = include_str!("../../../../assets/update-public-key.hex");
+const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Manifest {
+    schema_version: u32,
+    version: String,
+    platform: String,
+    arch: String,
+    installer: Installer,
+}
+#[derive(Deserialize)]
+struct Installer {
+    name: String,
+    sha256: String,
+    size: u64,
+    url: String,
+}
+
+fn verify_manifest(bytes: &[u8], signature: &[u8], version: &Version) -> anyhow::Result<Manifest> {
+    let key: [u8; 32] = hex::decode(PUBLIC_KEY.trim())?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Update public key is not configured"))?;
+    VerifyingKey::from_bytes(&key)?.verify_strict(bytes, &Signature::from_slice(signature)?)?;
+    let m: Manifest = serde_json::from_slice(bytes)?;
+    let name = format!("StreamForge-Setup-{version}-x64.exe");
+    anyhow::ensure!(
+        m.schema_version == 1
+            && m.version == version.to_string()
+            && m.platform == "windows"
+            && m.arch == "x64",
+        "Invalid update metadata"
+    );
+    anyhow::ensure!(
+        m.installer.name == name
+            && m.installer.url == format!("{RELEASES}/download/v{version}/{name}"),
+        "Invalid installer URL"
+    );
+    anyhow::ensure!(
+        m.installer.size > 0
+            && m.installer.size <= MAX_INSTALLER
+            && hex::decode(&m.installer.sha256)?.len() == 32,
+        "Invalid installer size or hash"
+    );
+    Ok(m)
+}
+
+fn download(
+    version: Version,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU64>,
+) -> anyhow::Result<PathBuf> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("StreamForge updater")
+        .timeout(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let u = attempt.url();
+            if attempt.previous().len() >= 5
+                || u.scheme() != "https"
+                || !matches!(
+                    u.host_str(),
+                    Some(
+                        "github.com"
+                            | "release-assets.githubusercontent.com"
+                            | "objects.githubusercontent.com"
+                    )
+                )
+            {
+                attempt.error("Unexpected redirect")
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()?;
+    let base = format!("{RELEASES}/download/v{version}");
+    let fetch = |name: &str, max: u64| -> anyhow::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        client
+            .get(format!("{base}/{name}"))
+            .send()?
+            .error_for_status()?
+            .take(max + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() as u64 <= max, "Metadata too large");
+        Ok(bytes)
+    };
+    let bytes = fetch("update.json", 65536)?;
+    let sig = fetch("update.json.sig", 64)?;
+    let m = verify_manifest(&bytes, &sig, &version)?;
+    let dir = streamforge_settings::AppPaths::discover()?
+        .cache_dir
+        .join("updates");
+    std::fs::create_dir_all(&dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    let mut response = client.get(&m.installer.url).send()?.error_for_status()?;
+    let mut hash = Sha256::new();
+    let mut count = 0u64;
+    let mut buffer = [0u8; 65536];
+    loop {
+        anyhow::ensure!(!cancel.load(Ordering::Relaxed), "Download cancelled");
+        let n = response.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        anyhow::ensure!(count <= m.installer.size, "Installer exceeds signed size");
+        temp.write_all(&buffer[..n])?;
+        hash.update(&buffer[..n]);
+        progress.store(count * 100 / m.installer.size, Ordering::Relaxed);
+    }
+    anyhow::ensure!(!cancel.load(Ordering::Relaxed), "Download cancelled");
+    anyhow::ensure!(
+        count == m.installer.size
+            && hex::encode(hash.finalize()) == m.installer.sha256.to_lowercase(),
+        "Installer integrity check failed"
+    );
+    temp.as_file().sync_all()?;
+    let path = dir.join(m.installer.name);
+    temp.persist(&path)?;
+    Ok(path)
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    channel: Channel,
+    auto_check: bool,
+    auto_download: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            channel: Channel::Alpha,
+            auto_check: true,
+            auto_download: false,
+        }
+    }
+}
+fn prefs_path() -> anyhow::Result<PathBuf> {
+    Ok(streamforge_settings::AppPaths::discover()?
+        .config_dir
+        .join("updates.json"))
+}
+fn save_prefs(p: Preferences) -> anyhow::Result<()> {
+    let path = prefs_path()?;
+    let mut temp = tempfile::NamedTempFile::new_in(
+        path.parent()
+            .ok_or_else(|| anyhow::anyhow!("Invalid preferences path"))?,
+    )?;
+    serde_json::to_writer(&mut temp, &p)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct UpdatesScreen {
-    channel: Channel,
+    prefs: Preferences,
+    started: bool,
+    download_rx: Option<Receiver<Result<PathBuf, String>>>,
+    downloaded: Option<Result<PathBuf, String>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU64>,
+    preference_error: Option<String>,
     receiver: Option<Receiver<Result<Option<Version>, String>>>,
     result: Option<Result<Option<Version>, String>>,
 }
 
 impl UpdatesScreen {
-    pub fn poll(&mut self) {
+    fn start_check(&mut self, ctx: &Context) {
+        let (tx, rx) = mpsc::channel();
+        let channel = self.prefs.channel;
+        let ctx = ctx.clone();
+        self.result = None;
+        self.downloaded = None;
+        match std::thread::Builder::new()
+            .name("update-check".into())
+            .spawn(move || {
+                let _ = tx.send(check(channel).map_err(|e| e.to_string()));
+                ctx.request_repaint();
+            }) {
+            Ok(_) => self.receiver = Some(rx),
+            Err(e) => self.result = Some(Err(e.to_string())),
+        }
+    }
+    fn start_download(&mut self, version: Version, ctx: &Context) {
+        let (tx, rx) = mpsc::channel();
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.progress = Arc::new(AtomicU64::new(0));
+        let cancel = self.cancel.clone();
+        let progress = self.progress.clone();
+        let ctx = ctx.clone();
+        self.downloaded = None;
+        match std::thread::Builder::new()
+            .name("update-download".into())
+            .spawn(move || {
+                let _ = tx.send(download(version, cancel, progress).map_err(|e| e.to_string()));
+                ctx.request_repaint();
+            }) {
+            Ok(_) => self.download_rx = Some(rx),
+            Err(e) => self.downloaded = Some(Err(e.to_string())),
+        }
+    }
+    pub fn poll(&mut self, ctx: &Context) {
+        if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            return;
+        }
+        if !self.started {
+            self.started = true;
+            if let Ok(path) = prefs_path() {
+                if let Ok(bytes) = std::fs::read(path) {
+                    match serde_json::from_slice(&bytes) {
+                        Ok(p) => self.prefs = p,
+                        Err(e) => self.preference_error = Some(e.to_string()),
+                    }
+                }
+            }
+            if self.prefs.auto_check {
+                self.start_check(ctx);
+            }
+        }
+        if let Some(rx) = &self.download_rx {
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.downloaded = Some(r);
+                    self.download_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.downloaded = Some(Err("Download worker stopped".into()));
+                    self.download_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
                 Ok(result) => {
+                    let candidate = match &result {
+                        Ok(Some(v)) if self.prefs.auto_download => Some(v.clone()),
+                        _ => None,
+                    };
                     self.result = Some(result);
                     self.receiver = None;
+                    if let Some(v) = candidate {
+                        self.start_download(v, ctx);
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.result = Some(Err("Update worker stopped".into()));
@@ -126,44 +368,41 @@ impl UpdatesScreen {
             ui.label("Automatic update discovery is currently supported on Windows x64 only.");
             return;
         }
-        let previous = self.channel;
-        ui.add_enabled_ui(self.receiver.is_none(), |ui| {
+        let previous = self.prefs;
+        let idle = self.receiver.is_none() && self.download_rx.is_none();
+        ui.add_enabled_ui(idle, |ui| {
             egui::ComboBox::from_id_salt("update_channel")
-                .selected_text(match self.channel {
+                .selected_text(match self.prefs.channel {
                     Channel::Alpha => "Alpha",
                     Channel::Beta => "Beta",
                     Channel::Stable => "Stable",
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.channel, Channel::Alpha, "Alpha");
-                    ui.selectable_value(&mut self.channel, Channel::Beta, "Beta");
-                    ui.selectable_value(&mut self.channel, Channel::Stable, "Stable");
+                    ui.selectable_value(&mut self.prefs.channel, Channel::Alpha, "Alpha");
+                    ui.selectable_value(&mut self.prefs.channel, Channel::Beta, "Beta");
+                    ui.selectable_value(&mut self.prefs.channel, Channel::Stable, "Stable");
                 });
+            ui.checkbox(&mut self.prefs.auto_check, "Check on startup");
+            ui.checkbox(
+                &mut self.prefs.auto_download,
+                "Automatically download signed updates",
+            );
         });
-        if previous != self.channel {
-            self.result = None;
+        if previous != self.prefs {
+            if previous.channel != self.prefs.channel {
+                self.result = None;
+                self.downloaded = None;
+            }
+            self.preference_error = save_prefs(self.prefs).err().map(|e| e.to_string());
+        }
+        if let Some(e) = &self.preference_error {
+            ui.label(format!("Preferences: {e}"));
         }
         if ui
-            .add_enabled(
-                self.receiver.is_none(),
-                egui::Button::new("Check for updates"),
-            )
+            .add_enabled(idle, egui::Button::new("Check for updates"))
             .clicked()
         {
-            let (tx, rx) = mpsc::channel();
-            let channel = self.channel;
-            let ctx = ctx.clone();
-            self.result = None;
-            match std::thread::Builder::new()
-                .name("update-check".into())
-                .spawn(move || {
-                    let result = check(channel).map_err(|e| e.to_string());
-                    let _ = tx.send(result);
-                    ctx.request_repaint();
-                }) {
-                Ok(_) => self.receiver = Some(rx),
-                Err(error) => self.result = Some(Err(error.to_string())),
-            }
+            self.start_check(ctx);
         }
         if self.receiver.is_some() {
             ui.spinner();
@@ -182,10 +421,38 @@ impl UpdatesScreen {
             }
             None => {}
         }
+        let candidate = match &self.result {
+            Some(Ok(Some(v))) => Some(v.clone()),
+            _ => None,
+        };
+        if let Some(v) = candidate {
+            if ui
+                .add_enabled(idle, egui::Button::new("Download signed update"))
+                .clicked()
+            {
+                self.start_download(v, ctx);
+            }
+        }
+        if self.download_rx.is_some() {
+            ui.add(
+                egui::ProgressBar::new(self.progress.load(Ordering::Relaxed) as f32 / 100.0)
+                    .show_percentage(),
+            );
+            if ui.button("Cancel download").clicked() {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        match &self.downloaded {
+            Some(Ok(path)) => {
+                ui.label(format!("Verified download: {}", path.display()));
+            }
+            Some(Err(e)) => {
+                ui.label(format!("Download failed: {e}"));
+            }
+            None => {}
+        }
         ui.separator();
-        ui.label(
-            "Preview: download and installation remain manual until signed updates are supported.",
-        );
+        ui.label("Installation is not enabled in this build. Verified downloads are not executed.");
         ui.hyperlink_to("All releases", RELEASES);
     }
 }
@@ -193,6 +460,12 @@ impl UpdatesScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_invalid_signature() {
+        assert!(
+            verify_manifest(b"{}", &[0; 64], &Version::parse("0.1.0-alpha.9").unwrap()).is_err()
+        );
+    }
     #[test]
     fn channels() {
         let alpha = Version::parse("0.1.0-alpha.10").unwrap();

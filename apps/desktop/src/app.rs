@@ -1137,7 +1137,7 @@ impl App for StreamForgeApp {
             self.refresh_storage_info();
         }
 
-        self.updates.poll();
+        self.updates.poll(ctx);
         if let Some(action) = SettingsScreen::show(
             ctx,
             &mut self.studio,
