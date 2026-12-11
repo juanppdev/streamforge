@@ -70,6 +70,7 @@ pub struct StreamForgeApp {
     window_settings: WindowSettings,
 
     settings_tab: SettingsTab,
+    updates: crate::screens::updates::UpdatesScreen,
 
     storage_info: StorageInfo,
 
@@ -292,6 +293,7 @@ impl StreamForgeApp {
             autosave,
 
             settings_tab: SettingsTab::default(),
+            updates: Default::default(),
 
             storage_info: StorageInfo::default(),
 
@@ -1135,11 +1137,13 @@ impl App for StreamForgeApp {
             self.refresh_storage_info();
         }
 
+        self.updates.poll();
         if let Some(action) = SettingsScreen::show(
             ctx,
             &mut self.studio,
             &mut self.settings_tab,
             &self.storage_info,
+            &mut self.updates,
         ) {
             match action {
                 StorageAction::Import

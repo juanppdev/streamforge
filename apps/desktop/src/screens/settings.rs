@@ -11,6 +11,7 @@ pub enum SettingsTab {
     #[default]
     Video,
     Storage,
+    Updates,
 }
 
 pub struct SettingsScreen;
@@ -21,6 +22,7 @@ impl SettingsScreen {
         state: &mut StudioState,
         tab: &mut SettingsTab,
         storage_info: &StorageInfo,
+        updates: &mut crate::screens::updates::UpdatesScreen,
     ) -> Option<StorageAction> {
         if !state.show_settings {
             return None;
@@ -40,6 +42,7 @@ impl SettingsScreen {
                     ui.selectable_value(tab, SettingsTab::Video, "Video");
 
                     ui.selectable_value(tab, SettingsTab::Storage, "Storage");
+                    ui.selectable_value(tab, SettingsTab::Updates, "Updates");
                 });
 
                 ui.separator();
@@ -51,6 +54,7 @@ impl SettingsScreen {
                             Self::video_settings(ui, state);
                         }
 
+                        SettingsTab::Updates => updates.show(ui, ctx),
                         SettingsTab::Storage => {
                             action = StorageScreen::show(ui, storage_info);
                         }
