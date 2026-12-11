@@ -29,6 +29,13 @@ use tracing_subscriber::EnvFilter;
 use crate::app::StreamForgeApp;
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version-probe")) {
+        let path = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("Missing probe path"))?;
+        std::fs::write(path, env!("CARGO_PKG_VERSION"))?;
+        return Ok(());
+    }
     initialize_logging();
 
     tracing::info!("Starting StreamForge Studio");

@@ -10,6 +10,12 @@ fn run() -> anyhow::Result<()> {
     use std::{io::Read, path::PathBuf, time::Duration};
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn CreateMutexW(
+            attributes: *mut std::ffi::c_void,
+            owner: i32,
+            name: *const u16,
+        ) -> *mut std::ffi::c_void;
+        fn GetLastError() -> u32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
         fn WaitForSingleObject(handle: *mut std::ffi::c_void, millis: u32) -> u32;
     }
@@ -32,9 +38,19 @@ fn run() -> anyhow::Result<()> {
         version > Version::parse(env!("CARGO_PKG_VERSION"))?,
         "Downgrade rejected"
     );
+    let mutex_name: Vec<u16> = "Local\\StreamForge.Update.Juanppdev"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mutex = unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
+    let mutex_error = unsafe { GetLastError() };
+    anyhow::ensure!(!mutex.is_null(), "Cannot create update mutex");
+    let _mutex = unsafe { OwnedHandle::from_raw_handle(mutex) };
+    anyhow::ensure!(mutex_error != 183, "Another update is running");
     let raw = unsafe { OpenProcess(0x00100000, 0, pid) };
     anyhow::ensure!(!raw.is_null(), "Cannot open parent process; retry update");
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+
     std::fs::write(&args[4], b"ready")?;
     let bundle = path
         .parent()
@@ -58,7 +74,7 @@ fn run() -> anyhow::Result<()> {
     );
     let work = tempfile::tempdir()?;
     let setup = work.path().join(&manifest.installer.name);
-    let mut input = std::fs::File::open(path)?.take(manifest.installer.size + 1);
+    let mut input = std::fs::File::open(&path)?.take(manifest.installer.size + 1);
     let mut output = std::fs::File::create(&setup)?;
     let count = std::io::copy(&mut input, &mut output)?;
     output.sync_all()?;
@@ -83,21 +99,74 @@ fn run() -> anyhow::Result<()> {
         "Parent did not exit"
     );
     drop(handle);
-    let status = std::process::Command::new(&setup)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/NOCLOSEAPPLICATIONS",
-        ])
-        .arg(format!("/DIR={}", dir.display()))
-        .status()?;
-    if !status.success() {
-        let _ = std::process::Command::new(dir.join("streamforge.exe")).spawn();
-        anyhow::bail!("Installer failed: {status}; reinstall manually if necessary");
+    let paths = streamforge_settings::AppPaths::discover()?;
+    let recovery = tempfile::Builder::new()
+        .prefix("recovery-")
+        .tempdir_in(bundle)?
+        .keep();
+    let result = (|| -> anyhow::Result<()> {
+        for name in ["streamforge.exe", "streamforge-updater.exe"] {
+            std::fs::copy(dir.join(name), recovery.join(name))?;
+        }
+        for name in ["settings.json", "settings.backup.json", "updates.json"] {
+            let source = paths.config_dir.join(name);
+            if source.is_file() {
+                std::fs::copy(source, recovery.join(name))?;
+            }
+        }
+        std::fs::write(
+            recovery.join("previous-version.txt"),
+            env!("CARGO_PKG_VERSION"),
+        )?;
+        let status = std::process::Command::new(&setup)
+            .args([
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/NOCLOSEAPPLICATIONS",
+            ])
+            .arg(format!("/DIR={}", dir.display()))
+            .status()?;
+        anyhow::ensure!(status.success(), "Installer failed: {status}");
+        anyhow::ensure!(
+            dir.join("streamforge-updater.exe").is_file(),
+            "Missing installed updater"
+        );
+        let probe = work.path().join("version.txt");
+        let mut child = std::process::Command::new(dir.join("streamforge.exe"))
+            .arg("--version-probe")
+            .arg(&probe)
+            .spawn()?;
+        let mut finished = false;
+        for _ in 0..100 {
+            if let Some(status) = child.try_wait()? {
+                anyhow::ensure!(status.success(), "Version probe failed");
+                finished = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !finished {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("Version probe timed out");
+        }
+        anyhow::ensure!(
+            std::fs::read_to_string(probe)? == version.to_string(),
+            "Installed version mismatch"
+        );
+        Ok(())
+    })();
+    if let Err(error) = result {
+        // Preserve recovery files for manual repair; do not overwrite installer registry state.
+        anyhow::bail!(
+            "Update failed: {error}; recovery files: {}. Reinstall previous version manually if needed",
+            recovery.display()
+        );
     }
-    std::thread::sleep(Duration::from_millis(500));
     std::process::Command::new(dir.join("streamforge.exe")).spawn()?;
+    let _ = std::fs::remove_dir_all(&recovery);
+
     Ok(())
 }
 fn main() {

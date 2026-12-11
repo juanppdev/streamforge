@@ -222,6 +222,7 @@ fn save_prefs(p: Preferences) -> anyhow::Result<()> {
 pub struct UpdatesScreen {
     prefs: Preferences,
     pub install_requested: bool,
+    confirm_install: bool,
     pub install_allowed: bool,
     pub install_error: Option<String>,
     started: bool,
@@ -241,6 +242,7 @@ impl UpdatesScreen {
         let ctx = ctx.clone();
         self.result = None;
         self.downloaded = None;
+        self.confirm_install = false;
         match std::thread::Builder::new()
             .name("update-check".into())
             .spawn(move || {
@@ -259,6 +261,7 @@ impl UpdatesScreen {
         let progress = self.progress.clone();
         let ctx = ctx.clone();
         self.downloaded = None;
+        self.confirm_install = false;
         match std::thread::Builder::new()
             .name("update-download".into())
             .spawn(move || {
@@ -367,6 +370,7 @@ impl UpdatesScreen {
             if previous.channel != self.prefs.channel {
                 self.result = None;
                 self.downloaded = None;
+                self.confirm_install = false;
             }
             self.preference_error = save_prefs(self.prefs).err().map(|e| e.to_string());
         }
@@ -435,7 +439,22 @@ impl UpdatesScreen {
                 )
                 .clicked()
             {
-                self.install_requested = true;
+                self.confirm_install = true;
+            }
+            if !self.install_allowed || !idle {
+                self.confirm_install = false;
+            }
+            if self.confirm_install {
+                ui.label("Save settings, close StreamForge and install this verified update?");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_install = false;
+                    }
+                    if ui.button("Confirm installation").clicked() {
+                        self.confirm_install = false;
+                        self.install_requested = true;
+                    }
+                });
             }
             if !self.install_allowed {
                 ui.label("Installation requires an installed copy and idle streaming/recording.");

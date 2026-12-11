@@ -25,34 +25,12 @@ jobs:
       - name: Setup Inno Setup
         shell: pwsh
         run: |
-          $paths = @(
-              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-          )
-
-          $iscc = $paths |
-              Where-Object { Test-Path $_ } |
-              Select-Object -First 1
-
-          if (-not $iscc) {
-              Write-Host "Installing Inno Setup..."
-
+          try { $iscc = ./scripts/find-inno-setup.ps1 }
+          catch {
               choco install innosetup -y --no-progress
-
-              if ($LASTEXITCODE -ne 0) {
-                  throw "Inno Setup installation failed."
-              }
-
-              $iscc = $paths |
-                  Where-Object { Test-Path $_ } |
-                  Select-Object -First 1
+              if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+              $iscc = ./scripts/find-inno-setup.ps1
           }
-
-          if (-not $iscc) {
-              throw "ISCC.exe not found."
-          }
-
           Write-Host "Inno Setup found: $iscc"
 
           "INNO_SETUP_COMPILER=$iscc" |
@@ -66,7 +44,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: dist/*
+          path: |
+            dist/StreamForge-Setup-*-x64.exe
+            dist/StreamForge-Portable-*-x64.zip
+            dist/SHA256SUMS.txt
+            dist/update.json
           if-no-files-found: error
   publish:
     needs: build
