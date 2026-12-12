@@ -72,13 +72,65 @@ fn interrupted() -> anyhow::Result<()> {
     anyhow::ensure!(marker.is_file(), "Marker removed");
     Ok(())
 }
+fn journal_roundtrip() -> anyhow::Result<()> {
+    use super::update_transaction::{Journal, Phase};
+    let root = tempfile::tempdir()?;
+    let mut journal = Journal::new("0.1.0-alpha.11".into(), "0.1.0-alpha.12".into());
+    journal.save(root.path())?;
+    journal.set(root.path(), Phase::Installing)?;
+    anyhow::ensure!(
+        Journal::load(root.path())?.phase == Phase::Installing,
+        "Journal phase lost"
+    );
+    journal.set(root.path(), Phase::Recovering)?;
+    anyhow::ensure!(
+        Journal::load(root.path())?.phase == Phase::Recovering,
+        "Recovery phase lost"
+    );
+    Ok(())
+}
+fn journal_interrupted() -> anyhow::Result<()> {
+    use super::update_transaction::{Journal, Phase, recovery_root};
+    let cache = tempfile::tempdir()?;
+    let root = cache.path().join("transactions/recovery-test");
+    fs::create_dir_all(&root)?;
+    let marker = update_guard::marker(cache.path());
+    fs::write(&marker, root.to_string_lossy().as_bytes())?;
+    let mut journal = Journal::new("0.1.0-alpha.11".into(), "0.1.0-alpha.12".into());
+    journal.set(&root, Phase::Installing)?;
+    anyhow::ensure!(
+        Journal::load(&recovery_root(cache.path(), &marker)?)?.phase == Phase::Installing,
+        "Interrupted phase not detected"
+    );
+    anyhow::ensure!(
+        update_guard::startup(cache.path()).is_err(),
+        "Interrupted startup accepted"
+    );
+    fs::write(root.join("transaction.json"), b"invalid")?;
+    anyhow::ensure!(
+        Journal::load(&root).is_err() && marker.exists(),
+        "Corrupt journal accepted or marker removed"
+    );
+    Ok(())
+}
+fn invalid_signature() -> anyhow::Result<()> {
+    let version = semver::Version::parse("0.1.0-alpha.12")?;
+    anyhow::ensure!(
+        super::update_security::verify_manifest(b"{}", &[0; 64], &version).is_err(),
+        "Invalid signature accepted"
+    );
+    Ok(())
+}
 pub(super) fn run(report: &Path) -> anyhow::Result<bool> {
-    let cases: [(&str, fn() -> anyhow::Result<()>); 5] = [
+    let cases: [(&str, fn() -> anyhow::Result<()>); 8] = [
         ("configuration_restore", || configuration(false, false)),
         ("corrupt_backup", || configuration(true, false)),
         ("missing_backup", || configuration(false, true)),
         ("exclusive_locks", locks),
         ("incomplete_marker", interrupted),
+        ("journal_roundtrip", journal_roundtrip),
+        ("journal_interrupted", journal_interrupted),
+        ("invalid_signature", invalid_signature),
     ];
     let mut tests = Vec::new();
     let mut passed = 0;

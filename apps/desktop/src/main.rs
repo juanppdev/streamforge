@@ -18,6 +18,8 @@ mod theme;
 #[cfg(windows)]
 mod update_guard;
 mod update_security;
+#[cfg(windows)]
+mod update_transaction;
 mod window;
 
 use streamforge_settings::{AppPaths, LoadSource, SettingsStore};
@@ -52,7 +54,41 @@ fn main() -> Result<()> {
 
     paths.ensure_directories()?;
     #[cfg(windows)]
-    let _application_lock = match update_guard::startup(&paths.cache_dir) {
+    let restart_root = if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--update-restart"))
+    {
+        let requested = std::path::PathBuf::from(
+            std::env::args_os()
+                .nth(2)
+                .ok_or_else(|| anyhow::anyhow!("Missing restart directory"))?,
+        )
+        .canonicalize()?;
+        let root = update_transaction::recovery_root(
+            &paths.cache_dir,
+            &update_guard::marker(&paths.cache_dir),
+        )?;
+        anyhow::ensure!(requested == root, "Restart directory mismatch");
+        let journal = update_transaction::Journal::load(&root)?;
+        anyhow::ensure!(
+            journal.phase == update_transaction::Phase::RestartPending
+                && journal.restart_version.as_deref() == Some(env!("CARGO_PKG_VERSION")),
+            "Restart not authorized"
+        );
+        // A live updater must still hold the gate. Normal launches cannot bypass it.
+        anyhow::ensure!(
+            update_guard::lock(&paths.cache_dir, "update.lock").is_err(),
+            "No active update gate"
+        );
+        Some(root)
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let _application_lock = match if restart_root.is_some() {
+        update_guard::lock(&paths.cache_dir, "application.lock")
+    } else {
+        update_guard::startup(&paths.cache_dir)
+    } {
         Ok(lock) => lock,
         Err(error) => {
             rfd::MessageDialog::new().set_title("StreamForge").set_description(format!("Cannot start StreamForge: {error:#}\nClose other instances or check updater.log if recovery is required.")).show();
@@ -94,7 +130,18 @@ fn main() -> Result<()> {
     eframe::run_native(
         "StreamForge Studio",
         options,
-        Box::new(move |cc| Ok(Box::new(StreamForgeApp::new(cc, snapshot, store, source)?))),
+        Box::new(move |cc| {
+            let app = StreamForgeApp::new(cc, snapshot, store, source)?;
+            #[cfg(windows)]
+            if let Some(root) = restart_root {
+                use std::io::Write;
+                let mut ack = tempfile::NamedTempFile::new_in(&root)?;
+                write!(ack, "{}:{}", std::process::id(), env!("CARGO_PKG_VERSION"))?;
+                ack.as_file().sync_all()?;
+                ack.persist_noclobber(root.join("startup-ack"))?;
+            }
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("Failed to start StreamForge: {error}"))?;
 

@@ -8,6 +8,9 @@ mod update_recovery;
 #[path = "../update_security.rs"]
 mod update_security;
 #[cfg(windows)]
+#[path = "../update_transaction.rs"]
+mod update_transaction;
+#[cfg(windows)]
 #[path = "../updater_diagnostics.rs"]
 mod updater_diagnostics;
 #[cfg(windows)]
@@ -95,7 +98,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     let mut gate = Some(update_guard::lock(&paths.cache_dir, "update.lock")?);
     let marker = update_guard::marker(&paths.cache_dir);
     anyhow::ensure!(
-        !marker.exists(),
+        !marker.try_exists()?,
         "Previous incomplete installation requires manual recovery"
     );
     let previous = Version::parse(env!("CARGO_PKG_VERSION"))?;
@@ -124,9 +127,11 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
         }
     };
     // Reserve backup storage before authorizing closure.
+    let transactions = paths.cache_dir.join("transactions");
+    std::fs::create_dir_all(&transactions)?;
     let recovery = tempfile::Builder::new()
         .prefix("recovery-")
-        .tempdir_in(bundle)?;
+        .tempdir_in(&transactions)?;
     // Do not authorize closure until the signed installer has been copied and verified.
     let ready = PathBuf::from(&args[4]);
     let commit = ready.with_file_name("commit");
@@ -157,6 +162,8 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     state.enter(Stage::BackingUp);
     log_event("COMMIT: parent exited");
     let recovery = recovery.keep();
+    use update_transaction::{Journal, Phase};
+    let mut journal = Journal::new(previous.to_string(), version.to_string());
     let mut installer_started = false;
     let mut installer_exited = false;
     let result = (|| -> anyhow::Result<()> {
@@ -174,6 +181,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
+        journal.save(&recovery)?;
         state.enter(Stage::Installing);
         log_event("Starting update installer");
         {
@@ -185,11 +193,13 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
             writeln!(pending, "{}", recovery.display())?;
             pending.sync_all()?;
         }
+        journal.set(&recovery, Phase::Installing)?;
         let mut installer = installer_command(&setup, &install_dir, &install_log).spawn()?;
         installer_started = true;
         let status = wait_installer(&mut installer)?;
         installer_exited = true;
         anyhow::ensure!(status.success(), "Installer failed: {status}");
+        journal.set(&recovery, Phase::Verifying)?;
         state.enter(Stage::Verifying);
         log_event("Installer completed; validating version");
         probe_version(&dir, work.path(), &version)?;
@@ -204,6 +214,9 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
                 "Installer exit could not be confirmed; no rollback or restart attempted. Recovery files: {}. Error: {error:#}",
                 recovery.display()
             );
+        }
+        if marker.exists() {
+            journal.set(&recovery, Phase::Recovering)?;
         }
         state.enter(Stage::Recovering);
         // Only reuse the previous installation if both binaries still match
@@ -250,11 +263,21 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
                 update_recovery::restore(&paths.config_dir, &recovery)?;
             }
             if marker.exists() {
-                std::fs::remove_file(&marker)?;
+                confirmed_restart(
+                    &dir,
+                    &recovery,
+                    &marker,
+                    &mut journal,
+                    &previous,
+                    &mut application_lock,
+                )?;
+                drop(gate.take());
+                Ok(())
+            } else {
+                drop(application_lock.take());
+                drop(gate.take());
+                restart(&dir)
             }
-            drop(application_lock.take());
-            drop(gate.take());
-            restart(&dir)
         });
         if recovered.is_err() {
             let _ = work.keep();
@@ -280,10 +303,15 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
         log_event(&format!("Recovery media archive: {saved:?}"));
     }
     state.enter(Stage::Restarting);
-    std::fs::remove_file(&marker)?;
-    drop(application_lock.take());
+    confirmed_restart(
+        &dir,
+        &recovery,
+        &marker,
+        &mut journal,
+        &version,
+        &mut application_lock,
+    )?;
     drop(gate.take());
-    restart(&dir)?;
     if let Some(worker) = ready.parent() {
         if worker.parent() == Some(paths.cache_dir.join("updater-workers").as_path())
             && worker
@@ -294,8 +322,11 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
         }
     }
     state.enter(Stage::Completed);
-    log_event("Update completed; restart requested");
-    let _ = std::fs::remove_dir_all(&recovery);
+    log_event("Update completed; startup acknowledged");
+    log_event(&format!(
+        "Completed transaction retained: {}",
+        recovery.display()
+    ));
 
     Ok(())
 }
@@ -369,6 +400,46 @@ fn files_equal(a: &std::path::Path, b: &std::path::Path) -> bool {
         Ok(hash.finalize().into())
     }
     matches!((digest(a), digest(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(windows)]
+fn confirmed_restart(
+    dir: &std::path::Path,
+    recovery: &std::path::Path,
+    marker: &std::path::Path,
+    journal: &mut update_transaction::Journal,
+    version: &semver::Version,
+    application_lock: &mut Option<std::fs::File>,
+) -> anyhow::Result<()> {
+    use update_transaction::Phase;
+    journal.restart_version = Some(version.to_string());
+    journal.set(recovery, Phase::RestartPending)?;
+    let ack = recovery.join("startup-ack");
+    anyhow::ensure!(!ack.exists(), "Unexpected startup acknowledgement");
+    drop(application_lock.take());
+    let mut child = std::process::Command::new(dir.join("streamforge.exe"))
+        .current_dir(dir)
+        .arg("--update-restart")
+        .arg(recovery)
+        .spawn()?;
+    for _ in 0..300 {
+        anyhow::ensure!(
+            child.try_wait()?.is_none(),
+            "Application exited before startup acknowledgement"
+        );
+        if ack.is_file() {
+            anyhow::ensure!(
+                std::fs::read_to_string(&ack)? == format!("{}:{}", child.id(), version),
+                "Invalid startup acknowledgement"
+            );
+            journal.set(recovery, Phase::Completed)?;
+            std::fs::remove_file(marker)?;
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // Never terminate an application that might be saving settings.
+    anyhow::bail!("Startup acknowledgement timed out; recovery files and marker preserved")
 }
 
 #[cfg(windows)]
@@ -524,6 +595,14 @@ fn main() {
     #[cfg(windows)]
     {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 2 && args[0] == "--recovery-status" {
+            let result = recovery_status(std::path::Path::new(&args[1]));
+            if let Err(error) = result {
+                show_failure(&format!("Recovery status failed: {error:#}"));
+                std::process::exit(2);
+            }
+            return;
+        }
         if args.len() == 2 && args[0] == "--self-test" {
             let code = match updater_diagnostics::run(std::path::Path::new(&args[1])) {
                 Ok(true) => 0,
@@ -598,7 +677,7 @@ fn main() {
                 show_failure(&format!(
                     "{}\n\n{error:#}\n\nSee updater.log for details.",
                     if state.recovered {
-                        "Previous version restart requested."
+                        "Previous version recovery completed or restart requested."
                     } else {
                         "Automatic update did not complete."
                     }
@@ -611,4 +690,33 @@ fn main() {
         }
         state.finish_ui();
     }
+}
+
+#[cfg(windows)]
+fn recovery_status(report: &std::path::Path) -> anyhow::Result<()> {
+    let paths = streamforge_settings::AppPaths::discover()?;
+    let marker = update_guard::marker(&paths.cache_dir);
+    let data = match std::fs::symlink_metadata(&marker) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            serde_json::json!({"incomplete":false})
+        }
+        Err(e) => return Err(e.into()),
+        Ok(_) => match update_transaction::recovery_root(&paths.cache_dir, &marker)
+            .and_then(|root| Ok((update_transaction::Journal::load(&root)?, root)))
+        {
+            Ok((journal, root)) => {
+                serde_json::json!({"incomplete":true,"journal":journal,"recovery_directory":root,"action":"Preserve files; do not remove marker or run installer while process status is unknown"})
+            }
+            Err(e) => {
+                serde_json::json!({"incomplete":true,"error":format!("{e:#}"),"action":"Preserve marker and consult updater.log"})
+            }
+        },
+    };
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(report)?;
+    serde_json::to_writer_pretty(&mut file, &data)?;
+    file.sync_all()?;
+    Ok(())
 }

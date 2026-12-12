@@ -23,7 +23,7 @@ pub fn marker(root: &Path) -> std::path::PathBuf {
 pub fn startup(root: &Path) -> anyhow::Result<File> {
     let _gate = lock(root, "update.lock")?;
     anyhow::ensure!(
-        !marker(root).exists(),
+        !marker(root).try_exists()?,
         "An incomplete update requires recovery; see updater.log"
     );
     let app = lock(root, "application.lock")?;
