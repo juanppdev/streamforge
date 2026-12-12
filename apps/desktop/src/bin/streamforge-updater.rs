@@ -1,6 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #[path = "../update_security.rs"]
 mod update_security;
+#[cfg(windows)]
+#[path = "../updater_ui.rs"]
+mod updater_ui;
 
 #[cfg(windows)]
 fn run(state: &mut UpdateState) -> anyhow::Result<()> {
@@ -134,6 +137,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     );
     drop(handle);
     state.committed = true;
+    state.start_ui(version.to_string());
     state.enter(Stage::BackingUp);
     log_event("COMMIT: parent exited");
     let recovery = recovery.keep();
@@ -356,7 +360,7 @@ fn log_event(message: &str) {
 }
 
 #[cfg(windows)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum Stage {
     Preparing,
     WaitingForAuthorization,
@@ -375,12 +379,27 @@ enum Stage {
 struct UpdateState {
     committed: bool,
     recovered: bool,
+    ui: Option<updater_ui::Ui>,
 }
 
 #[cfg(windows)]
 impl UpdateState {
+    fn start_ui(&mut self, version: String) {
+        match updater_ui::Ui::start(version) {
+            Ok(ui) => self.ui = Some(ui),
+            Err(error) => log_event(&format!("Updater UI unavailable: {error}")),
+        }
+    }
     fn enter(&mut self, stage: Stage) {
         log_event(&format!("STATE: {stage:?}"));
+        if let Some(ui) = &self.ui {
+            ui.stage(stage);
+        }
+    }
+    fn finish_ui(&mut self) {
+        if let Some(ui) = self.ui.take() {
+            ui.finish();
+        }
     }
 }
 
@@ -437,6 +456,30 @@ fn show_failure(message: &str) {
 fn main() {
     #[cfg(windows)]
     {
+        if std::env::args_os()
+            .skip(1)
+            .eq([std::ffi::OsString::from("--preview-ui")])
+        {
+            let mut state = UpdateState::default();
+            state.start_ui("0.1.0-alpha.12 (preview)".into());
+            for stage in [
+                Stage::Preparing,
+                Stage::WaitingForAuthorization,
+                Stage::BackingUp,
+                Stage::Installing,
+                Stage::Verifying,
+                Stage::Archiving,
+                Stage::Restarting,
+                Stage::Completed,
+            ] {
+                if let Some(ui) = &state.ui {
+                    ui.stage(stage);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            state.finish_ui();
+            return;
+        }
         let mut state = UpdateState::default();
         let result = run(&mut state);
         if let Ok(paths) = streamforge_settings::AppPaths::discover() {
@@ -452,6 +495,7 @@ fn main() {
         }
         if let Err(error) = result {
             state.enter(Stage::Failed);
+            state.finish_ui();
             if state.committed {
                 show_failure(&format!(
                     "{}\n\n{error:#}\n\nSee updater.log for details.",
@@ -464,5 +508,9 @@ fn main() {
             }
             std::process::exit(1);
         }
+        if state.ui.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+        }
+        state.finish_ui();
     }
 }
