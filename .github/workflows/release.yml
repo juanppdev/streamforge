@@ -38,7 +38,7 @@ jobs:
 
           Split-Path $iscc -Parent |
               Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Build distribution
+      - name: Build distribution with app-local MSVC runtime
         shell: pwsh
         run: ./scripts/build-release.ps1 -Iscc "$env:INNO_SETUP_COMPILER"
       - uses: actions/upload-artifact@v4

@@ -127,6 +127,30 @@ pub fn launch(path: &std::path::Path, version: &Version) -> anyhow::Result<Prepa
         .tempdir_in(root)?;
     let helper = work.path().join("streamforge-updater.exe");
     std::fs::copy(dir.join("streamforge-updater.exe"), &helper)?;
+    // The detached worker must carry the app-local CRT too. Older installations
+    // may use the system runtime, so absent libraries are allowed for migration.
+    for name in [
+        "concrt140.dll",
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "msvcp140_2.dll",
+        "msvcp140_atomic_wait.dll",
+        "msvcp140_codecvt_ids.dll",
+        "vccorlib140.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "vcruntime140_threads.dll",
+    ] {
+        let source = dir.join(name);
+        match std::fs::symlink_metadata(&source) {
+            Ok(metadata) => {
+                anyhow::ensure!(metadata.is_file(), "Invalid runtime library: {name}");
+                std::fs::copy(source, work.path().join(name))?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let ready = work.path().join("ready");
     let child = std::process::Command::new(helper)
         .arg(std::process::id().to_string())

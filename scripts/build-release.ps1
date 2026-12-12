@@ -13,6 +13,7 @@ if (-not $SkipChecks) {
  Invoke-Checked cargo @('clippy','--locked','--workspace','--all-targets')
 }
 Invoke-Checked cargo @('build','--release','--locked','-p','streamforge-desktop','--bins')
+& (Join-Path $PSScriptRoot 'prepare-msvc-runtime.ps1')
 $Iscc = & (Join-Path $PSScriptRoot 'find-inno-setup.ps1') -Iscc $Iscc
 Write-Host "Using Inno Setup compiler: $Iscc"
 # Remove only known generated distribution files, never arbitrary user files.
@@ -23,7 +24,8 @@ New-Item -ItemType Directory -Force dist | Out-Null
 $setup = "StreamForge-Setup-$version-x64.exe"
 $portable = "StreamForge-Portable-$version-x64.zip"
 Invoke-Checked $Iscc @("/DAppVersion=$version",'installers\windows\streamforge.iss')
-Compress-Archive -Path target/release/streamforge.exe -DestinationPath "dist/$portable" -Force
+$portableFiles = @('target/release/streamforge.exe') + @(Get-ChildItem 'build/msvc-runtime/x64' -File -Filter '*.dll' | Select-Object -ExpandProperty FullName)
+Compress-Archive -Path $portableFiles -DestinationPath "dist/$portable" -Force
 $hash = (Get-FileHash "dist/$setup" -Algorithm SHA256).Hash.ToLowerInvariant()
 $portableHash = (Get-FileHash "dist/$portable" -Algorithm SHA256).Hash.ToLowerInvariant()
 @("$hash  $setup", "$portableHash  $portable") | Set-Content dist/SHA256SUMS.txt -Encoding ascii
