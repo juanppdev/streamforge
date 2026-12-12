@@ -1,4 +1,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#[cfg(windows)]
+#[path = "../update_guard.rs"]
+mod update_guard;
+#[cfg(windows)]
+#[path = "../update_recovery.rs"]
+mod update_recovery;
 #[path = "../update_security.rs"]
 mod update_security;
 #[cfg(windows)]
@@ -83,6 +89,12 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     let work = tempfile::tempdir()?;
     let setup = update_security::stage_bundle(bundle, &version, work.path())?;
     let paths = streamforge_settings::AppPaths::discover()?;
+    let mut gate = Some(update_guard::lock(&paths.cache_dir, "update.lock")?);
+    let marker = update_guard::marker(&paths.cache_dir);
+    anyhow::ensure!(
+        !marker.exists(),
+        "Previous incomplete installation requires manual recovery"
+    );
     let previous = Version::parse(env!("CARGO_PKG_VERSION"))?;
     let archive = paths.cache_dir.join("recovery-installers");
     std::fs::create_dir_all(&archive)?;
@@ -137,6 +149,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     );
     drop(handle);
     state.committed = true;
+    let mut application_lock = Some(update_guard::lock(&paths.cache_dir, "application.lock")?);
     state.start_ui(version.to_string());
     state.enter(Stage::BackingUp);
     log_event("COMMIT: parent exited");
@@ -147,18 +160,28 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
         for name in ["streamforge.exe", "streamforge-updater.exe"] {
             std::fs::copy(dir.join(name), recovery.join(name))?;
         }
-        for name in ["settings.json", "settings.backup.json", "updates.json"] {
-            let source = paths.config_dir.join(name);
-            if source.is_file() {
-                std::fs::copy(source, recovery.join(name))?;
-            }
-        }
+        anyhow::ensure!(
+            ["streamforge.exe", "streamforge-updater.exe"]
+                .iter()
+                .all(|name| files_equal(&dir.join(name), &recovery.join(name))),
+            "Binary backup verification failed"
+        );
+        update_recovery::backup(&paths.config_dir, &recovery)?;
         std::fs::write(
             recovery.join("previous-version.txt"),
             env!("CARGO_PKG_VERSION"),
         )?;
         state.enter(Stage::Installing);
         log_event("Starting update installer");
+        {
+            use std::io::Write;
+            let mut pending = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&marker)?;
+            writeln!(pending, "{}", recovery.display())?;
+            pending.sync_all()?;
+        }
         let mut installer = installer_command(&setup, &install_dir, &install_log).spawn()?;
         installer_started = true;
         let status = wait_installer(&mut installer)?;
@@ -172,6 +195,8 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     if let Err(error) = result {
         log_event(&format!("Update error: {error:#}"));
         if installer_started && !installer_exited {
+            let _ = work.keep();
+            let _ = rollback_work.keep();
             anyhow::bail!(
                 "Installer exit could not be confirmed; no rollback or restart attempted. Recovery files: {}. Error: {error:#}",
                 recovery.display()
@@ -187,7 +212,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
             && probe_version(&dir, rollback_work.path(), &previous).is_ok();
         let recovered = if previous_ok {
             log_event("Previous binaries unchanged; restarting without reinstalling");
-            restart(&dir)
+            Ok(())
         } else if installer_started {
             (|| -> anyhow::Result<()> {
                 let old_setup =
@@ -195,16 +220,43 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
                 log_event("Starting signed recovery installer");
                 let mut child =
                     installer_command(&old_setup, &install_dir, &rollback_log).spawn()?;
-                let status = wait_installer(&mut child)?;
+                let status = match wait_installer(&mut child) {
+                    Ok(status) => status,
+                    Err(error) => {
+                        log_event("Recovery installer exit uncertain; preserving staged files");
+                        return Err(error);
+                    }
+                };
                 anyhow::ensure!(status.success(), "Recovery installer failed: {status}");
                 probe_version(&dir, rollback_work.path(), &previous)?;
-                restart(&dir)
+                anyhow::ensure!(
+                    ["streamforge.exe", "streamforge-updater.exe"]
+                        .iter()
+                        .all(|name| files_equal(&dir.join(name), &recovery.join(name))),
+                    "Recovered binaries differ from backup"
+                );
+                Ok(())
             })()
         } else {
             Err(anyhow::anyhow!(
                 "Previous installation could not be verified"
             ))
         };
+        let recovered = recovered.and_then(|_| {
+            if installer_started {
+                update_recovery::restore(&paths.config_dir, &recovery)?;
+            }
+            if marker.exists() {
+                std::fs::remove_file(&marker)?;
+            }
+            drop(application_lock.take());
+            drop(gate.take());
+            restart(&dir)
+        });
+        if recovered.is_err() {
+            let _ = work.keep();
+            let _ = rollback_work.keep();
+        }
         log_event(&format!("Recovery result: {recovered:?}"));
         state.recovered = recovered.is_ok();
         anyhow::bail!(
@@ -225,7 +277,19 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
         log_event(&format!("Recovery media archive: {saved:?}"));
     }
     state.enter(Stage::Restarting);
+    std::fs::remove_file(&marker)?;
+    drop(application_lock.take());
+    drop(gate.take());
     restart(&dir)?;
+    if let Some(worker) = ready.parent() {
+        if worker.parent() == Some(paths.cache_dir.join("updater-workers").as_path())
+            && worker
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("worker-"))
+        {
+            let _ = std::fs::write(worker.join("completed"), b"completed");
+        }
+    }
     state.enter(Stage::Completed);
     log_event("Update completed; restart requested");
     let _ = std::fs::remove_dir_all(&recovery);

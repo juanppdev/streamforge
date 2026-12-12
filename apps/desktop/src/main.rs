@@ -15,6 +15,8 @@ mod scene_editor;
 mod screens;
 mod state;
 mod theme;
+#[cfg(windows)]
+mod update_guard;
 mod update_security;
 mod window;
 
@@ -49,6 +51,14 @@ fn main() -> Result<()> {
     let paths = AppPaths::discover()?;
 
     paths.ensure_directories()?;
+    #[cfg(windows)]
+    let _application_lock = match update_guard::startup(&paths.cache_dir) {
+        Ok(lock) => lock,
+        Err(error) => {
+            rfd::MessageDialog::new().set_title("StreamForge").set_description(format!("Cannot start StreamForge: {error:#}\nClose other instances or check updater.log if recovery is required.")).show();
+            return Ok(());
+        }
+    };
 
     tracing::info!(
         path = %paths.config_dir.display(),

@@ -1169,7 +1169,11 @@ impl App for StreamForgeApp {
         }
         if let Some(result) = self.updates.take_prepared() {
             match result {
-                Ok(prepared) if self.updates.install_allowed => {
+                Ok(prepared)
+                    if self.updates.install_allowed
+                        && self.studio.streaming == crate::state::studio::SessionStatus::Idle
+                        && self.studio.recording == crate::state::studio::SessionStatus::Idle =>
+                {
                     self.update_window_settings(ctx);
                     let snapshot = self.create_settings_snapshot();
                     match self
@@ -1178,7 +1182,10 @@ impl App for StreamForgeApp {
                         .map_err(anyhow::Error::from)
                         .and_then(|_| prepared.commit())
                     {
-                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Ok(()) => {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            return;
+                        }
                         Err(error) => self.updates.install_error = Some(error.to_string()),
                     }
                 }
