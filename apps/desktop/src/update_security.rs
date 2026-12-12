@@ -158,7 +158,6 @@ pub fn stage_bundle(
     version: &Version,
     target: &std::path::Path,
 ) -> anyhow::Result<std::path::PathBuf> {
-    use sha2::{Digest, Sha256};
     use std::io::Read;
     let read = |name: &str, max: u64| -> anyhow::Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -171,9 +170,22 @@ pub fn stage_bundle(
     let bytes = read("update.json", 65536)?;
     let signature = read("update.json.sig", 64)?;
     let manifest = verify_manifest(&bytes, &signature, version)?;
-    let path = target.join(&manifest.installer.name);
-    let mut input = std::fs::File::open(bundle.join(&manifest.installer.name))?
-        .take(manifest.installer.size + 1);
+    let path = copy_installer(bundle, target, &manifest.installer)?;
+    std::fs::write(target.join("update.json"), bytes)?;
+    std::fs::write(target.join("update.json.sig"), signature)?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+pub(crate) fn copy_installer(
+    bundle: &std::path::Path,
+    target: &std::path::Path,
+    installer: &Installer,
+) -> anyhow::Result<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let path = target.join(&installer.name);
+    let mut input = std::fs::File::open(bundle.join(&installer.name))?.take(installer.size + 1);
     let mut output = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -181,7 +193,7 @@ pub fn stage_bundle(
     let size = std::io::copy(&mut input, &mut output)?;
     output.sync_all()?;
     drop(output);
-    anyhow::ensure!(size == manifest.installer.size, "Wrong installer size");
+    anyhow::ensure!(size == installer.size, "Wrong installer size");
     let mut hash = Sha256::new();
     let mut file = std::fs::File::open(&path)?;
     let mut buffer = [0u8; 65536];
@@ -193,11 +205,9 @@ pub fn stage_bundle(
         hash.update(&buffer[..n]);
     }
     anyhow::ensure!(
-        hex::encode(hash.finalize()) == manifest.installer.sha256.to_lowercase(),
+        hex::encode(hash.finalize()) == installer.sha256.to_lowercase(),
         "Wrong installer hash"
     );
-    std::fs::write(target.join("update.json"), bytes)?;
-    std::fs::write(target.join("update.json.sig"), signature)?;
     Ok(path)
 }
 

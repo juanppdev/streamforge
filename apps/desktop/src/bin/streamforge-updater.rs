@@ -207,7 +207,7 @@ fn run(state: &mut UpdateState) -> anyhow::Result<()> {
     })();
     if let Err(error) = result {
         log_event(&format!("Update error: {error:#}"));
-        if installer_started && !installer_exited {
+        if !update_transaction::rollback_allowed(installer_started, installer_exited) {
             let _ = work.keep();
             let _ = rollback_work.keep();
             anyhow::bail!(
@@ -412,6 +412,17 @@ fn confirmed_restart(
     application_lock: &mut Option<std::fs::File>,
 ) -> anyhow::Result<()> {
     use update_transaction::Phase;
+    if !update_transaction::supports_restart(version) {
+        // Legacy application cannot acknowledge startup. Only used after verified recovery.
+        journal.restart_version = Some(version.to_string());
+        journal.set(recovery, Phase::RestartPending)?;
+        std::fs::remove_file(marker)?;
+        drop(application_lock.take());
+        // Legacy app does not use the update gate. Do not claim acknowledged completion.
+        restart(dir)?;
+        log_event("Legacy restart requested; startup not acknowledged");
+        return Ok(());
+    }
     journal.restart_version = Some(version.to_string());
     journal.set(recovery, Phase::RestartPending)?;
     let ack = recovery.join("startup-ack");
@@ -428,10 +439,7 @@ fn confirmed_restart(
             "Application exited before startup acknowledgement"
         );
         if ack.is_file() {
-            anyhow::ensure!(
-                std::fs::read_to_string(&ack)? == format!("{}:{}", child.id(), version),
-                "Invalid startup acknowledgement"
-            );
+            update_transaction::verify_ack(&std::fs::read_to_string(&ack)?, child.id(), version)?;
             journal.set(recovery, Phase::Completed)?;
             std::fs::remove_file(marker)?;
             return Ok(());
@@ -595,6 +603,17 @@ fn main() {
     #[cfg(windows)]
     {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 1 && args[0] == "--recover" {
+            match manual_recovery() {
+                Ok(()) => return,
+                Err(error) => {
+                    show_failure(&format!(
+                        "Recovery stopped: {error:#}\nPreserve all recovery files."
+                    ));
+                    std::process::exit(1);
+                }
+            }
+        }
         if args.len() == 2 && args[0] == "--recovery-status" {
             let result = recovery_status(std::path::Path::new(&args[1]));
             if let Err(error) = result {
@@ -719,4 +738,88 @@ fn recovery_status(report: &std::path::Path) -> anyhow::Result<()> {
     serde_json::to_writer_pretty(&mut file, &data)?;
     file.sync_all()?;
     Ok(())
+}
+
+// Only recover phases that prove the original installer exited. Unknown states
+// require external investigation; no override is provided.
+#[cfg(windows)]
+fn manual_recovery() -> anyhow::Result<()> {
+    use update_transaction::{Journal, Phase};
+    let paths = streamforge_settings::AppPaths::discover()?;
+    let _gate = update_guard::lock(&paths.cache_dir, "update.lock")?;
+    let mut app_lock = Some(update_guard::lock(&paths.cache_dir, "application.lock")?);
+    let marker = update_guard::marker(&paths.cache_dir);
+    let root = update_transaction::recovery_root(&paths.cache_dir, &marker)?;
+    let mut journal = Journal::load(&root)?;
+    anyhow::ensure!(
+        update_transaction::recovery_allowed(journal.phase),
+        "Installer exit is not proven by this journal; manual investigation required"
+    );
+    let previous = semver::Version::parse(&journal.previous)?;
+    anyhow::ensure!(
+        update_transaction::supports_restart(&previous),
+        "Legacy recovery requires the official installer and supervised recovery; automatic manual recovery refused"
+    );
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow::anyhow!("Missing LOCALAPPDATA"))?,
+    )
+    .join("Programs/StreamForge")
+    .canonicalize()?;
+    anyhow::ensure!(
+        dir.join("unins000.exe").is_file(),
+        "Unsupported installation"
+    );
+    let install_dir = conventional_install_dir(&dir)?;
+    // Do not touch the live installation until all backups and signed media validate.
+    update_recovery::validate(&root)?;
+    for name in ["streamforge.exe", "streamforge-updater.exe"] {
+        anyhow::ensure!(root.join(name).is_file(), "Missing binary backup: {name}");
+    }
+    let work = tempfile::tempdir()?;
+    let setup = update_security::stage_bundle(
+        &paths
+            .cache_dir
+            .join("recovery-installers")
+            .join(previous.to_string()),
+        &previous,
+        work.path(),
+    )?;
+    let confirmed = rfd::MessageDialog::new().set_title("StreamForge Recovery")
+        .set_description(format!("Restore signed version {previous} and the saved configuration? Changes since the backup will be replaced. Close all legacy StreamForge instances first.")).set_buttons(rfd::MessageButtons::YesNo).show();
+    if confirmed != rfd::MessageDialogResult::Yes {
+        return Ok(());
+    }
+    let log_dir = tempfile::Builder::new()
+        .prefix("manual-recovery-")
+        .tempdir_in(&paths.logs_dir)?
+        .keep();
+    // Preserve current settings separately, including changes made after a failed restart.
+    update_recovery::backup(&paths.config_dir, &log_dir)?;
+    journal.set(&root, Phase::Recovering)?;
+    let result = (|| -> anyhow::Result<()> {
+        let mut child =
+            installer_command(&setup, &install_dir, &log_dir.join("rollback.log")).spawn()?;
+        anyhow::ensure!(
+            wait_installer(&mut child)?.success(),
+            "Recovery installer failed"
+        );
+        probe_version(&dir, work.path(), &previous)?;
+        anyhow::ensure!(
+            ["streamforge.exe", "streamforge-updater.exe"]
+                .iter()
+                .all(|name| files_equal(&dir.join(name), &root.join(name))),
+            "Recovered binaries differ from backup"
+        );
+        update_recovery::restore(&paths.config_dir, &root)?;
+        // A previous failed restart may have left an acknowledgement. Archive it.
+        let ack = root.join("startup-ack");
+        if ack.try_exists()? {
+            std::fs::rename(&ack, log_dir.join("previous-startup-ack"))?;
+        }
+        confirmed_restart(&dir, &root, &marker, &mut journal, &previous, &mut app_lock)
+    })();
+    if result.is_err() {
+        let _ = work.keep();
+    }
+    result
 }

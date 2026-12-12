@@ -59,7 +59,7 @@ pub fn backup(config: &Path, recovery: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn restore(config: &Path, recovery: &Path) -> anyhow::Result<()> {
+fn validated_entries(recovery: &Path) -> anyhow::Result<Vec<Entry>> {
     let present: Vec<Entry> =
         serde_json::from_slice(&fs::read(recovery.join("config-manifest.json"))?)?;
     anyhow::ensure!(
@@ -81,6 +81,15 @@ pub fn restore(config: &Path, recovery: &Path) -> anyhow::Result<()> {
             );
         }
     }
+    Ok(present)
+}
+
+pub fn validate(recovery: &Path) -> anyhow::Result<()> {
+    validated_entries(recovery).map(|_| ())
+}
+
+pub fn restore(config: &Path, recovery: &Path) -> anyhow::Result<()> {
+    let present = validated_entries(recovery)?;
     fs::create_dir_all(config)?;
     for name in CONFIGS {
         if present.iter().any(|e| e.name == name && e.sha256.is_some()) {

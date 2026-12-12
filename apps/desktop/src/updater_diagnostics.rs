@@ -121,8 +121,60 @@ fn invalid_signature() -> anyhow::Result<()> {
     );
     Ok(())
 }
+fn corrupt_installer() -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    let source = tempfile::tempdir()?;
+    let target = tempfile::tempdir()?;
+    let installer = super::update_security::Installer {
+        name: "fixture.exe".into(),
+        sha256: hex::encode(Sha256::digest(b"original")),
+        size: 8,
+        url: String::new(),
+    };
+    fs::write(source.path().join("fixture.exe"), b"original")?;
+    super::update_security::copy_installer(source.path(), target.path(), &installer)?;
+    fs::remove_file(target.path().join("fixture.exe"))?;
+    fs::write(source.path().join("fixture.exe"), b"modified")?;
+    anyhow::ensure!(
+        super::update_security::copy_installer(source.path(), target.path(), &installer).is_err(),
+        "Corrupt installer accepted"
+    );
+    Ok(())
+}
+fn installer_status_policy() -> anyhow::Result<()> {
+    use super::update_transaction::{Phase, recovery_allowed, rollback_allowed};
+    anyhow::ensure!(
+        !rollback_allowed(true, false)
+            && rollback_allowed(true, true)
+            && rollback_allowed(false, false),
+        "Unsafe rollback decision"
+    );
+    anyhow::ensure!(
+        !recovery_allowed(Phase::Installing)
+            && !recovery_allowed(Phase::Recovering)
+            && recovery_allowed(Phase::Verifying),
+        "Unsafe manual recovery decision"
+    );
+    Ok(())
+}
+fn restart_ack_policy() -> anyhow::Result<()> {
+    use super::update_transaction::{supports_restart, verify_ack};
+    let old = semver::Version::parse("0.1.0-alpha.11")?;
+    let new = semver::Version::parse("0.1.0-alpha.12")?;
+    anyhow::ensure!(
+        !supports_restart(&old) && supports_restart(&new),
+        "Legacy policy mismatch"
+    );
+    verify_ack("123:0.1.0-alpha.12", 123, &new)?;
+    anyhow::ensure!(
+        verify_ack("124:0.1.0-alpha.12", 123, &new).is_err()
+            && verify_ack("123:0.1.0-alpha.11", 123, &new).is_err(),
+        "Invalid acknowledgement accepted"
+    );
+    Ok(())
+}
 pub(super) fn run(report: &Path) -> anyhow::Result<bool> {
-    let cases: [(&str, fn() -> anyhow::Result<()>); 8] = [
+    let cases: [(&str, fn() -> anyhow::Result<()>); 11] = [
         ("configuration_restore", || configuration(false, false)),
         ("corrupt_backup", || configuration(true, false)),
         ("missing_backup", || configuration(false, true)),
@@ -131,6 +183,9 @@ pub(super) fn run(report: &Path) -> anyhow::Result<bool> {
         ("journal_roundtrip", journal_roundtrip),
         ("journal_interrupted", journal_interrupted),
         ("invalid_signature", invalid_signature),
+        ("corrupt_installer", corrupt_installer),
+        ("installer_status_policy", installer_status_policy),
+        ("restart_ack_policy", restart_ack_policy),
     ];
     let mut tests = Vec::new();
     let mut passed = 0;

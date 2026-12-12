@@ -79,3 +79,24 @@ pub fn recovery_root(cache: &Path, marker: &Path) -> anyhow::Result<PathBuf> {
     );
     Ok(root)
 }
+
+// Unknown installer status must never authorize a second installer.
+pub fn recovery_allowed(phase: Phase) -> bool {
+    matches!(
+        phase,
+        Phase::Verifying | Phase::RestartPending | Phase::Completed
+    )
+}
+pub fn supports_restart(version: &semver::Version) -> bool {
+    version >= &semver::Version::parse("0.1.0-alpha.12").expect("constant version")
+}
+pub fn rollback_allowed(started: bool, exited: bool) -> bool {
+    !started || exited
+}
+pub fn verify_ack(text: &str, pid: u32, version: &semver::Version) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        text == format!("{pid}:{version}"),
+        "Invalid startup acknowledgement"
+    );
+    Ok(())
+}
