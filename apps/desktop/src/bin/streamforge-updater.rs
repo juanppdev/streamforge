@@ -456,22 +456,42 @@ fn show_failure(message: &str) {
 fn main() {
     #[cfg(windows)]
     {
-        if std::env::args_os()
-            .skip(1)
-            .eq([std::ffi::OsString::from("--preview-ui")])
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 1
+            && (args[0] == "--preview-ui"
+                || args[0] == "--preview-ui-error"
+                || args[0] == "--preview-ui-recovery")
         {
             let mut state = UpdateState::default();
             state.start_ui("0.1.0-alpha.12 (preview)".into());
-            for stage in [
-                Stage::Preparing,
-                Stage::WaitingForAuthorization,
-                Stage::BackingUp,
-                Stage::Installing,
-                Stage::Verifying,
-                Stage::Archiving,
-                Stage::Restarting,
-                Stage::Completed,
-            ] {
+            let stages = if args[0] == "--preview-ui-error" {
+                vec![
+                    Stage::Preparing,
+                    Stage::BackingUp,
+                    Stage::Installing,
+                    Stage::Failed,
+                ]
+            } else if args[0] == "--preview-ui-recovery" {
+                vec![
+                    Stage::Preparing,
+                    Stage::BackingUp,
+                    Stage::Installing,
+                    Stage::Recovering,
+                    Stage::Failed,
+                ]
+            } else {
+                vec![
+                    Stage::Preparing,
+                    Stage::WaitingForAuthorization,
+                    Stage::BackingUp,
+                    Stage::Installing,
+                    Stage::Verifying,
+                    Stage::Archiving,
+                    Stage::Restarting,
+                    Stage::Completed,
+                ]
+            };
+            for stage in stages {
                 if let Some(ui) = &state.ui {
                     ui.stage(stage);
                 }
