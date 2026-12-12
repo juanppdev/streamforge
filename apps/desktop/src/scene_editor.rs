@@ -33,50 +33,38 @@ struct Change {
     after: SourceTransform,
     crop: Option<([f32; 4], [f32; 4])>,
 }
+// One authorization per observed primary press, shared by both canvases.
+#[derive(Clone, Default)]
+struct DragAuthorization {
+    last_press_time: Option<f64>,
+    armed: bool,
+}
+impl DragAuthorization {
+    fn observe(&mut self, time: f64, pressed: bool, down: bool, interrupted: bool) {
+        if pressed && self.last_press_time != Some(time) {
+            self.last_press_time = Some(time);
+            self.armed = down && !interrupted;
+        }
+        if !down || interrupted {
+            self.invalidate();
+        }
+    }
+    fn take(&mut self) -> bool {
+        std::mem::take(&mut self.armed)
+    }
+    fn invalidate(&mut self) {
+        self.armed = false;
+    }
+}
 #[derive(Clone, Default)]
 struct Editor {
     gesture: Option<Gesture>,
-    drag_gate: DragGate,
+    drag_authorization: DragAuthorization,
     undo: Vec<Change>,
     redo: Vec<Change>,
     clipboard: Option<Source>,
     vertical: bool,
 }
-// A cancelled gesture cannot be restarted by a stale egui drag response.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-enum DragGate {
-    #[default]
-    Idle,
-    Armed(bool),
-    Blocked,
-}
-impl DragGate {
-    fn cancel(&mut self) {
-        *self = Self::Blocked;
-    }
-    fn observe(&mut self, focused: bool, down: bool, pressed: bool, canvas: bool, inside: bool) {
-        if !focused {
-            self.cancel();
-        } else if *self == Self::Blocked {
-            if !down && !pressed {
-                *self = Self::Idle;
-            }
-        } else if pressed && down && inside {
-            *self = Self::Armed(canvas);
-        } else if !down {
-            *self = Self::Idle;
-        }
-    }
-    fn take(&mut self, canvas: bool) -> bool {
-        if *self == Self::Armed(canvas) {
-            *self = Self::Idle;
-            true
-        } else {
-            false
-        }
-    }
-}
-
 // Windows input state is independent of egui's cached focus and pointer state.
 #[cfg(windows)]
 fn native_drag_state() -> (bool, bool) {
@@ -533,7 +521,28 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
     let mut e = ctx
         .data(|d| d.get_temp::<Editor>(key()))
         .unwrap_or_default();
+    let (time, pressed, down, interrupted) = ctx.input(|i| {
+        (
+            i.time,
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.key_pressed(egui::Key::Escape)
+                || i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::WindowFocused(false))),
+        )
+    });
+    #[cfg(windows)]
+    let interrupted = {
+        let (foreground, physical_down) = native_drag_state();
+        interrupted || !foreground || !physical_down
+    };
+    e.drag_authorization
+        .observe(time, pressed, down, interrupted);
     let Some(scene) = state.active_scene() else {
+        e.gesture = None;
+        e.drag_authorization.invalidate();
+        ctx.data_mut(|d| d.insert_temp(key(), e));
         return;
     };
     let scene_id = scene.id;
@@ -546,7 +555,7 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                 .any(|s| s.id == g.source && !s.locked && eligible(s, g.vertical))
     }) {
         e.gesture = None;
-        e.drag_gate.cancel();
+        e.drag_authorization.invalidate();
         ctx.request_repaint();
     }
     let response = ui.interact(
@@ -560,37 +569,13 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
         .iter()
         .find(|s| Some(s.id) == state.selected_source && eligible(s, v));
     let pointer = ctx.input(|i| i.pointer.interact_pos());
-    let (pressed, _egui_down, lost_focus, press_inside) = ctx.input(|i| {
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.events
-                .iter()
-                .any(|event| matches!(event, egui::Event::WindowFocused(false))),
-            i.pointer.press_origin().is_some_and(|p| r.contains(p)),
-        )
-    });
-    #[cfg(windows)]
-    let (foreground, physical_down) = native_drag_state();
-    #[cfg(not(windows))]
-    let (foreground, physical_down) = (!lost_focus, _egui_down);
-    let focused = foreground && !lost_focus;
-    e.drag_gate.observe(
-        focused,
-        physical_down,
-        pressed && physical_down && e.gesture.is_none(),
-        v,
-        press_inside && !busy,
-    );
-    let drag_started = !busy
+    let start_drag = !busy
         && e.gesture.is_none()
-        && focused
-        && physical_down
         && response.drag_started_by(egui::PointerButton::Primary)
-        && e.drag_gate.take(v);
-    if !busy && e.gesture.is_none() && focused && (drag_started || response.clicked()) {
+        && e.drag_authorization.take();
+    if !busy && e.gesture.is_none() && (start_drag || response.clicked()) {
         if let Some(p) = pointer {
-            let start = if drag_started {
+            let start = if start_drag {
                 ctx.input(|i| i.pointer.press_origin()).unwrap_or(p)
             } else {
                 p
@@ -624,7 +609,7 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
             });
             let id = picked.map(|(s, _)| s.id);
             if let Some((s, mode)) = picked {
-                if drag_started && !s.locked {
+                if start_drag && !s.locked {
                     let t = transform(s, v);
                     e.gesture = Some(Gesture {
                         scene: scene_id,
@@ -675,11 +660,11 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
         #[cfg(windows)]
         let cancel = {
             let (foreground, primary_down) = native_drag_state();
-            cancel || !focused || !foreground || (!primary_down && !released)
+            cancel || !foreground || (!primary_down && !released)
         };
         // A lost release must discard the draft, never commit it as a normal drag.
         if cancel {
-            e.drag_gate.cancel();
+            e.drag_authorization.invalidate();
             e.gesture = None;
             ctx.request_repaint();
         } else {
@@ -749,6 +734,7 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
                         None
                     },
                 });
+                e.drag_authorization.invalidate();
                 e.gesture = None;
                 ctx.request_repaint();
             } else {
@@ -867,6 +853,41 @@ pub fn show(ui: &mut Ui, r: Rect, state: &mut StudioState, orientation: CanvasOr
 mod tests {
     use super::*;
     #[test]
+    fn drag_authorization_is_single_use_across_canvases() {
+        let mut gate = DragAuthorization::default();
+        gate.observe(1.0, true, true, false);
+        assert!(gate.take());
+        gate.observe(1.0, true, true, false);
+        assert!(!gate.take());
+    }
+    #[test]
+    fn cancelled_drag_requires_new_press() {
+        let mut gate = DragAuthorization::default();
+        gate.observe(1.0, true, true, false);
+        assert!(gate.take());
+        gate.observe(2.0, false, true, true);
+        gate.observe(3.0, false, true, false);
+        assert!(!gate.take());
+        gate.observe(4.0, false, false, false);
+        gate.observe(5.0, true, true, false);
+        assert!(gate.take());
+    }
+    #[test]
+    fn interrupted_press_cannot_be_rearmed_in_same_frame() {
+        let mut gate = DragAuthorization::default();
+        gate.observe(1.0, true, true, true);
+        gate.observe(1.0, true, true, false);
+        assert!(!gate.take());
+    }
+    #[test]
+    fn release_invalidates_unused_authorization() {
+        let mut gate = DragAuthorization::default();
+        gate.observe(1.0, true, true, false);
+        gate.observe(2.0, false, false, false);
+        gate.observe(3.0, false, true, false);
+        assert!(!gate.take());
+    }
+    #[test]
     fn rotated_hit() {
         let r = Rect::from_min_size(Pos2::ZERO, egui::vec2(200., 100.));
         let t = SourceTransform {
@@ -960,43 +981,5 @@ mod independent_crop_tests {
         assert_eq!(selected(&state).unwrap().crop(false), before);
         assert!(apply(&mut state, &c, false));
         assert_eq!(selected(&state).unwrap().crop(true), s.crop(true));
-    }
-}
-
-#[cfg(test)]
-mod drag_gate_tests {
-    use super::DragGate;
-
-    #[test]
-    fn cancelled_drag_requires_release_and_new_press() {
-        let mut gate = DragGate::default();
-        gate.observe(true, true, true, false, true);
-        assert!(gate.take(false));
-        gate.cancel();
-        gate.observe(true, true, false, false, true);
-        assert!(!gate.take(false));
-        gate.observe(true, false, false, false, true);
-        assert!(!gate.take(false));
-        gate.observe(true, true, true, false, true);
-        assert!(gate.take(false));
-    }
-
-    #[test]
-    fn arm_is_canvas_specific_and_consumed_once() {
-        let mut gate = DragGate::default();
-        gate.observe(true, true, true, true, true);
-        assert!(!gate.take(false));
-        assert!(gate.take(true));
-        assert!(!gate.take(true));
-    }
-
-    #[test]
-    fn focus_loss_blocks_pending_press() {
-        let mut gate = DragGate::default();
-        gate.observe(true, true, true, false, true);
-        gate.observe(false, true, false, false, true);
-        assert!(!gate.take(false));
-        gate.observe(true, true, false, false, true);
-        assert!(!gate.take(false));
     }
 }
