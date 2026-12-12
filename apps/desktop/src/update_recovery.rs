@@ -1,5 +1,17 @@
 //! Back up and restore only the explicitly managed configuration files.
+use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Entry {
+    name: String,
+    sha256: Option<String>,
+}
+
+fn digest(path: &Path) -> anyhow::Result<String> {
+    Ok(hex::encode(Sha256::digest(fs::read(path)?)))
+}
+
 const CONFIGS: [&str; 3] = ["settings.json", "settings.backup.json", "updates.json"];
 
 fn copy_verified(source: &Path, target: &Path) -> anyhow::Result<()> {
@@ -27,9 +39,17 @@ pub fn backup(config: &Path, recovery: &Path) -> anyhow::Result<()> {
             Ok(m) => {
                 anyhow::ensure!(m.is_file(), "Invalid configuration file");
                 copy_verified(&config.join(name), &recovery.join(name))?;
-                present.push(name);
+                present.push(Entry {
+                    name: name.into(),
+                    sha256: Some(digest(&recovery.join(name))?),
+                });
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                present.push(Entry {
+                    name: name.into(),
+                    sha256: None,
+                });
+            }
             Err(e) => return Err(e.into()),
         }
     }
@@ -40,18 +60,30 @@ pub fn backup(config: &Path, recovery: &Path) -> anyhow::Result<()> {
 }
 
 pub fn restore(config: &Path, recovery: &Path) -> anyhow::Result<()> {
-    let present: Vec<String> =
+    let present: Vec<Entry> =
         serde_json::from_slice(&fs::read(recovery.join("config-manifest.json"))?)?;
     anyhow::ensure!(
-        present.iter().all(|n| CONFIGS.contains(&n.as_str())),
-        "Invalid backup manifest"
+        present.len() == CONFIGS.len(),
+        "Invalid backup manifest length"
     );
-    for name in &present {
-        anyhow::ensure!(recovery.join(name).is_file(), "Missing backup: {name}");
+    for name in CONFIGS {
+        anyhow::ensure!(
+            present.iter().filter(|e| e.name == name).count() == 1,
+            "Invalid backup manifest entry"
+        );
+    }
+    for entry in &present {
+        if let Some(expected) = &entry.sha256 {
+            anyhow::ensure!(
+                digest(&recovery.join(&entry.name))? == *expected,
+                "Backup integrity failure: {}",
+                entry.name
+            );
+        }
     }
     fs::create_dir_all(config)?;
     for name in CONFIGS {
-        if present.iter().any(|n| n == name) {
+        if present.iter().any(|e| e.name == name && e.sha256.is_some()) {
             copy_verified(&recovery.join(name), &config.join(name))?;
         } else {
             match fs::remove_file(config.join(name)) {

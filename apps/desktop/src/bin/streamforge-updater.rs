@@ -8,6 +8,9 @@ mod update_recovery;
 #[path = "../update_security.rs"]
 mod update_security;
 #[cfg(windows)]
+#[path = "../updater_diagnostics.rs"]
+mod updater_diagnostics;
+#[cfg(windows)]
 #[path = "../updater_ui.rs"]
 mod updater_ui;
 
@@ -521,6 +524,17 @@ fn main() {
     #[cfg(windows)]
     {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 2 && args[0] == "--self-test" {
+            let code = match updater_diagnostics::run(std::path::Path::new(&args[1])) {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => {
+                    show_failure(&format!("Diagnostic report failed: {error:#}"));
+                    2
+                }
+            };
+            std::process::exit(code);
+        }
         if args.len() == 1
             && (args[0] == "--preview-ui"
                 || args[0] == "--preview-ui-error"
